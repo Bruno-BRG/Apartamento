@@ -38,6 +38,10 @@ O container usa nginx com gzip e cache longo para `vendor/` (bibliotecas).
   e colocar portas, janelas e portas de vidro.
 - **Pisos:** laminado, taco, porcelanato, cerâmica, cimento queimado, mármore, carpete, liso; com cor.
 - **Qualidade:** Leve (padrão no celular), Médio e Alto (padrão no computador).
+  - **Desempenho:** a tela só é desenhada quando algo muda (câmera, toque, porta, cálculo de luz).
+    Parado, o uso da placa de vídeo cai para perto de zero. A sombra do sol só é refeita quando
+    um móvel, parede ou porta muda. As peças de cada móvel com o mesmo material viram uma malha só
+    (cerca de metade das chamadas de desenho).
   - **Luz rebatida (grade de sondas):** como nos jogos. A luz que rebate em paredes, piso e
     móveis é calculada numa grade 3D de pontos, em segundo plano, quando algo muda
     (móvel, parede, porta, dia/noite). Depois custa quase nada para desenhar.
@@ -50,6 +54,10 @@ O container usa nginx com gzip e cache longo para `vendor/` (bibliotecas).
   A imagem melhora enquanto a câmera fica parada.
 - **Portas:** toque ou clique na porta para abrir e fechar (no modo Andar também com a tecla E).
   Porta fechada bloqueia a passagem. Tem porta de entrada na sala.
+  Cada porta abre para dentro do cômodo, com a dobradiça junto da parede. No painel da parede:
+  ↔ troca o lado para onde a porta abre, ⇆ troca o lado da dobradiça.
+- **Quarto ou escritório:** toque no Quarto 01 ou no Quarto 02 e use "Transformar em escritório"
+  (mesa, cadeira de escritório, estante, sofá-cama). "Voltar a ser quarto" devolve cama e guarda-roupa.
 - **Móveis não entram na parede:** ao arrastar, girar ou mudar o tamanho, o móvel é empurrado para fora.
 - **Trena** para medir, nomes e áreas dos cômodos, desfazer/refazer.
 - Salva sozinho no aparelho. Dá para baixar e abrir o projeto (.json) e tirar foto da tela.

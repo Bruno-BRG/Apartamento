@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { fabricTexture, woodTexture, rugTexture } from './textures.js';
 
@@ -829,15 +830,21 @@ B.banheira = (g, { w, d, h, c1 }) => {
 
 B.tapete = (g, { w, d, c1, c2 }) => {
   const m = new THREE.MeshStandardMaterial({ color: c1, roughness: 1, map: rugTexture('geo') });
-  const t = new THREE.Mesh(new THREE.BoxGeometry(w, 0.012, d), [mat(c2, 'fabric'), mat(c2, 'fabric'), m, mat(c2, 'fabric'), mat(c2, 'fabric'), mat(c2, 'fabric')]);
-  t.position.y = 0.006;
-  t.receiveShadow = true;
-  g.add(t);
+  // tapete fica 3 mm acima do piso (sem brigar com o piso e a sombra de contato)
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.02, d - 0.02), m);
+  top.rotation.x = -Math.PI / 2;
+  top.position.y = 0.013;
+  top.receiveShadow = true;
+  g.add(top);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.01, d), mat(c2, 'fabric'));
+  edge.position.y = 0.0075;
+  edge.receiveShadow = true;
+  g.add(edge);
 };
 
 B.tapete_redondo = (g, { w, c1 }) => {
   const r = w / 2;
-  const t = lathe(g, [[0, 0], [r - 0.01, 0], [r, 0.006], [r - 0.01, 0.012], [0, 0.012]], 0, 0, 0, mat(c1, 'fabric'), 64);
+  const t = lathe(g, [[0, 0.003], [r - 0.01, 0.003], [r, 0.008], [r - 0.01, 0.013], [0, 0.013]], 0, 0, 0, mat(c1, 'fabric'), 64);
   t.castShadow = false;
 };
 
@@ -1052,6 +1059,7 @@ export function buildItem(item) {
   const g = new THREE.Group();
   const inner = new THREE.Group();
   (B[item.type] || B.criado)(inner, p);
+  mergeByMaterial(inner);
   g.add(inner);
   g.userData = { kind: 'item', id: item.id, dims: p };
   g.position.set(item.x, item.elev ?? def.elev ?? 0, item.z);
@@ -1060,4 +1068,58 @@ export function buildItem(item) {
     if (o.isMesh) o.userData.owner = g;
   });
   return g;
+}
+
+// Junta as peças de um móvel que usam o mesmo material numa malha só.
+// Menos "draw calls" = muito mais FPS (de ~650 para ~150 no apê inteiro).
+const _inv = new THREE.Matrix4();
+const _rel = new THREE.Matrix4();
+function mergeByMaterial(root) {
+  root.updateMatrixWorld(true);
+  _inv.copy(root.matrixWorld).invert();
+  const groups = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.userData.keep) return;
+    if (o.geometry.morphAttributes && Object.keys(o.geometry.morphAttributes).length) return;
+    _rel.multiplyMatrices(_inv, o.matrixWorld);
+    if (_rel.determinant() < 0) return; // espelhado: inverteria as faces
+    const k = o.material.uuid + (o.castShadow ? '|c' : '|-') + (o.receiveShadow ? 'r' : '-');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ o, m: _rel.clone() });
+  });
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const mtl = list[0].o.material;
+    const geos = [];
+    for (const { o, m } of list) {
+      let g = o.geometry.clone();
+      for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(a)) g.deleteAttribute(a);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      const n = g.attributes.position.count;
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+      if (mtl.vertexColors) {
+        if (!g.attributes.color) g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+      } else if (g.attributes.color) g.deleteAttribute('color');
+      if (g.attributes.color && g.attributes.color.itemSize !== 3) g.deleteAttribute('color');
+      if (!g.index) {
+        const idx = new Uint32Array(n);
+        for (let i = 0; i < n; i++) idx[i] = i;
+        g.setIndex(new THREE.BufferAttribute(idx, 1));
+      }
+      g.clearGroups();
+      g.applyMatrix4(m);
+      geos.push(g);
+    }
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (!merged) continue;
+    for (const { o } of list) {
+      o.parent.remove(o);
+      o.geometry.dispose();
+    }
+    const mesh = new THREE.Mesh(merged, mtl);
+    mesh.castShadow = list[0].o.castShadow;
+    mesh.receiveShadow = list[0].o.receiveShadow;
+    root.add(mesh);
+  }
 }

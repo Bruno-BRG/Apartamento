@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { defaultWalls, defaultRooms, defaultItems, DEFAULTS } from './plan.js';
+import { defaultWalls, defaultRooms, defaultItems, bathItems, bedroomItems, officeItems, DEFAULTS, S as PX } from './plan.js';
 import { CATALOG, CATALOG_BY_TYPE, buildItem, mat, setDetail } from './furniture.js';
 import { fitItem } from './fit.js';
 import { FLOORS, floorTexture, WALLS, wallTexture, woodTexture } from './textures.js';
@@ -26,13 +26,14 @@ const deg = THREE.MathUtils.degToRad;
 let nextId = 1;
 const newId = (p) => `${p}${Date.now().toString(36)}${(nextId++).toString(36)}`;
 
+function mkItem(it, id) {
+  const def = CATALOG_BY_TYPE[it.type];
+  return { id, w: def.w, d: def.d, h: def.h, c1: def.c1, c2: def.c2, elev: def.elev ?? 0, ...it };
+}
 function freshState() {
-  const items = defaultItems().map((it, i) => {
-    const def = CATALOG_BY_TYPE[it.type];
-    return { id: 'i' + i, w: def.w, d: def.d, h: def.h, c1: def.c1, c2: def.c2, elev: def.elev ?? 0, ...it };
-  });
+  const items = defaultItems().map((it, i) => mkItem(it, 'i' + i));
   return {
-    version: 2,
+    version: 3,
     walls: defaultWalls(),
     rooms: defaultRooms(),
     items,
@@ -63,12 +64,57 @@ function migrateV2(st) {
   }
   st.version = 2;
 }
+// v3: portas abrindo para o lado certo, banheiros arrumados, suíte sem móveis encavalados
+function migrateV3(st) {
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.05;
+  for (const ref of defaultWalls()) {
+    const w = st.walls.find((x) => near(x.a, ref.a) && near(x.b, ref.b));
+    if (!w) continue;
+    for (const ro of ref.openings) {
+      if (ro.type !== 'door') continue;
+      let best = null, bd = 0.5;
+      for (const o of w.openings) {
+        if (o.type !== 'door') continue;
+        const d = Math.abs(o.at - ro.at);
+        if (d < bd) (bd = d), (best = o);
+      }
+      if (!best) continue;
+      best.at = ro.at;
+      best.flip = !!ro.flip;
+      best.hinge = ro.hinge || 'a';
+    }
+  }
+  // banheiros: troca os móveis dos dois WCs pelos novos
+  const wc = st.rooms.filter((r) => r.id === 'r3' || r.id === 'r4');
+  if (wc.length === 2) {
+    st.items = st.items.filter((it) => !wc.some((r) => pointInPoly(it.x, it.z, r.poly)));
+    bathItems().forEach((it) => st.items.push(mkItem(it, newId('i'))));
+  }
+  // suíte e quarto 02: só corrige os móveis que ainda estão na posição antiga
+  const m = (px, o) => +((px - o) / PX).toFixed(3);
+  const moves = [
+    ['tapete', 235, 255, 255, 262],
+    ['cama_casal', 230, 205, 255, 205],
+    ['criado', 152, 118, 148, 118],
+    ['criado', 310, 118, 362, 118],
+    ['tapete_redondo', 555, 230, 610, 250, { w: 1.2, d: 1.2 }],
+  ];
+  for (const [type, ox, oy, nx, ny, extra] of moves) {
+    const it = st.items.find((i) => i.type === type && Math.abs(i.x - m(ox, 112)) < 0.03 && Math.abs(i.z - m(oy, 17)) < 0.03);
+    if (it) Object.assign(it, { x: m(nx, 112), z: m(ny, 17) }, extra || {});
+  }
+  st.version = 3;
+}
+function migrate(st) {
+  if (!st.version || st.version === 1) migrateV2(st);
+  if (st.version === 2) migrateV3(st);
+  return st.version === 3;
+}
 
 let state;
 try {
   state = JSON.parse(localStorage.getItem(STORE_KEY)) || freshState();
-  if (state.version === 1) migrateV2(state);
-  if (state.version !== 2) state = freshState();
+  if (!migrate(state)) state = freshState();
 } catch {
   state = freshState();
 }
@@ -77,6 +123,7 @@ state.settings.wallTex ??= 'pintura';
 state.settings.quality ??= isTouch ? 'leve' : 'alto';
 const history = { list: [JSON.stringify(state)], i: 0 };
 function commit(msg) {
+  contactDirty();
   rtDirty();
   giDirty();
   history.list = history.list.slice(0, history.i + 1);
@@ -129,6 +176,20 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+// Desempenho: o mapa de sombra só é refeito quando algo muda (móvel, parede, porta, sol).
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
+// Desempenho: só desenha quando algo muda (câmera, toque, animação). Parado = 0% de GPU.
+let renderUntil = 0;
+function invalidate(ms = 300) {
+  renderUntil = Math.max(renderUntil, performance.now() + ms);
+}
+function shadowDirty() {
+  renderer.shadowMap.needsUpdate = true;
+  invalidate();
+}
+for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'click', 'touchmove'])
+  window.addEventListener(ev, () => invalidate(ev === 'pointermove' ? 400 : 1200), { capture: true, passive: true });
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -234,6 +295,7 @@ function placeSun() {
   if (view === 'plan') sun.position.set(center.x + 1.2, 16, center.z + 1.8);
   else sun.position.set(center.x + 5, 14, center.z + 7);
   sun.target.position.copy(center);
+  shadowDirty();
 }
 placeSun();
 const nightLights = new THREE.Group();
@@ -457,6 +519,7 @@ function giFrame() {
   if (baker.busy) {
     baker.step();
     giInfo(`Calculando luz rebatida… ${Math.round(baker.progress * 100)}%`);
+    if (!baker.busy) invalidate(); // terminou: mostra a luz nova
   }
 }
 
@@ -464,9 +527,9 @@ function giFrame() {
 const QUALITY = {
   // gi = grade de sondas: espaço entre sondas (m), rebatidas, sondas por frame no cálculo
   // soft = amostras da sombra suave (0 = sombra normal)
-  leve: { label: 'Leve', pr: 1.25, shadow: 1024, ao: false, bloom: false, soft: 0, det: 1, gi: { sp: 0.75, bounces: 1, batch: 12 } },
-  medio: { label: 'Médio', pr: 1.75, shadow: 2048, ao: false, bloom: true, soft: 12, det: 1.4, gi: { sp: 0.6, bounces: 2, batch: 24 } },
-  alto: { label: 'Alto', pr: 2, shadow: 4096, ao: true, bloom: true, soft: 20, det: 2, gi: { sp: 0.45, bounces: 2, batch: 40 } },
+  leve: { label: 'Leve', pr: 1, shadow: 1024, ao: false, bloom: false, soft: 0, det: 1, gi: { sp: 0.75, bounces: 1, batch: 12 } },
+  medio: { label: 'Médio', pr: 1.5, shadow: 2048, ao: false, bloom: true, soft: 12, det: 1.25, gi: { sp: 0.6, bounces: 2, batch: 24 } },
+  alto: { label: 'Alto', pr: 2, shadow: 4096, ao: true, bloom: true, soft: 20, det: 1.6, gi: { sp: 0.45, bounces: 2, batch: 40 } },
 };
 const Q = () => QUALITY[state.settings.quality] || QUALITY.medio;
 setDetail(Q().det);
@@ -481,6 +544,7 @@ function applyQuality() {
   bloom.enabled = q.bloom;
   updateSoft();
   giDirty(0);
+  shadowDirty();
   if (sun.shadow.mapSize.x !== q.shadow) {
     sun.shadow.mapSize.set(q.shadow, q.shadow);
     if (sun.shadow.map) {
@@ -526,6 +590,7 @@ const contact = new ContactShadows(renderer, scene, { res: isTouch ? 512 : 1024 
 let contactAt = 0;
 function contactDirty() {
   contact.dirty = true;
+  shadowDirty();
 }
 function updateContact() {
   if (!contact.dirty) return;
@@ -598,10 +663,17 @@ function buildFloors() {
     c.castShadow = true; // no modo Andar o sol só entra pelas janelas
     ceilGroup.add(c);
   }
-  // laje embaixo de tudo
-  const size = B.getSize(new THREE.Vector2());
-  slab.scale.set(size.x + 0.3, 1, size.y + 0.3);
-  slab.position.set(center.x, -0.1, center.z);
+  // laje: só embaixo dos cômodos (antes era um retângulo que sobrava para fora do apê)
+  const parts = state.rooms.map((r) => {
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(r.poly.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: 0.2, bevelEnabled: false });
+    g.deleteAttribute('uv');
+    return g;
+  });
+  slab.geometry.dispose();
+  slab.geometry = mergeGeometries(parts, false) || new THREE.BoxGeometry(0.01, 0.01, 0.01);
+  parts.forEach((g) => g.dispose());
+  slab.rotation.x = -Math.PI / 2;
+  slab.position.set(0, -0.201, 0);
 }
 
 // =====================================================================
@@ -754,12 +826,13 @@ function addOpeningDetail(g, o, x0, x1, top, t, DH) {
     const leafH = Math.min(top - ft - 0.01, DH);
     if (leafH > 0.05) {
       const side = o.flip ? -1 : 1; // lado para onde a porta abre
+      const hs = o.hinge === 'b' ? -1 : 1; // lado das dobradiças (a = início da parede, b = fim)
       const lw = w - 2 * ft - 0.006;
       const lt = o.entry ? 0.045 : 0.035;
       const pivot = new THREE.Group();
-      pivot.position.set(x0 + ft + 0.003, 0.008, side * (t / 2 - lt / 2 - 0.005));
+      pivot.position.set(hs > 0 ? x0 + ft + 0.003 : x1 - ft - 0.003, 0.016, side * (t / 2 - lt / 2 - 0.005));
       const leafG = new THREE.Group();
-      leafG.position.set(lw / 2, 0, 0);
+      leafG.position.set((hs * lw) / 2, 0, 0);
       pivot.add(leafG);
       const tag = { door: { wallId: g.userData.id, oid: o.id } };
       const part = (geo, m, x, y, z) => {
@@ -782,13 +855,13 @@ function addOpeningDetail(g, o, x0, x1, top, t, DH) {
           else part(new THREE.BoxGeometry(lw - 0.2, ph - 0.1, 0.006), lm, 0, 0.12 + ph * i + ph / 2, sz * (lt / 2 + 0.002));
         }
       // maçaneta de alavanca, nos dois lados, do lado oposto às dobradiças
-      const hx = lw / 2 - 0.07;
+      const hx = hs * (lw / 2 - 0.07);
       for (const sz of [-1, 1]) {
         const rose = part(new THREE.CylinderGeometry(0.026, 0.026, 0.01, 24), handleMat, hx, 1.02, sz * (lt / 2 + 0.005));
         rose.rotation.x = Math.PI / 2;
         const neck = part(new THREE.CylinderGeometry(0.009, 0.009, 0.05, 12), handleMat, hx, 1.02, sz * (lt / 2 + 0.03));
         neck.rotation.x = Math.PI / 2;
-        const lever = part(new RoundedBoxGeometry(0.13, 0.018, 0.022, 2, 0.008), handleMat, hx - 0.06, 1.02, sz * (lt / 2 + 0.055));
+        const lever = part(new RoundedBoxGeometry(0.13, 0.018, 0.022, 2, 0.008), handleMat, hx - hs * 0.06, 1.02, sz * (lt / 2 + 0.055));
         void lever;
         if (o.entry && sz === side) {
           // olho mágico e fechadura
@@ -803,10 +876,10 @@ function addOpeningDetail(g, o, x0, x1, top, t, DH) {
       // dobradiças
       for (const hy of [0.2, leafH / 2, leafH - 0.2]) {
         const h = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.09, 12), handleMat);
-        h.position.set(-0.002, hy, side * (lt / 2));
+        h.position.set(-hs * 0.002, hy, side * (lt / 2));
         pivot.add(h);
       }
-      const openA = -side * Math.PI * 0.49;
+      const openA = -hs * side * Math.PI * 0.49;
       const target = o.open === false ? 0 : openA;
       pivot.rotation.y = target;
       pivot.userData = { opening: o, openA };
@@ -847,6 +920,7 @@ function animateDoors(dt) {
     }
     p.userData.moving = moving = true;
     p.rotation.y += d * Math.min(1, dt * 7);
+    shadowDirty();
   }
   return moving;
 }
@@ -874,6 +948,7 @@ function doorAhead() {
 function buildWalls() {
   contactDirty();
   doorPivots.length = 0;
+  wallGroup.children.forEach(disposeGeo);
   wallGroup.clear();
   wallObjs.clear();
   for (const w of state.walls) {
@@ -888,7 +963,13 @@ function buildWalls() {
 // CONSTRUÇÃO: MÓVEIS
 // =====================================================================
 const itemObjs = new Map();
+// libera a memória de vídeo das malhas que saem da cena
+function disposeGeo(o) {
+  o?.traverse((m) => m.geometry?.dispose());
+}
 function buildItems() {
+  contactDirty();
+  itemGroup.children.forEach(disposeGeo);
   itemGroup.clear();
   itemObjs.clear();
   for (const it of state.items) addItemObj(it);
@@ -904,6 +985,7 @@ function refreshItem(it) {
   contactDirty();
   const old = itemObjs.get(it.id);
   if (old) itemGroup.remove(old);
+  disposeGeo(old);
   addItemObj(it);
   if (selection?.kind === 'item' && selection.id === it.id) updateSelBox();
 }
@@ -966,6 +1048,7 @@ function applyLighting() {
   if (gi.night !== night) giDirty(); // só dia/noite muda a luz rebatida
   renderer.shadowMap.enabled = state.settings.shadows;
   sun.castShadow = state.settings.shadows;
+  shadowDirty();
   scene.traverse((o) => {
     if (o.material) o.material.needsUpdate = true;
   });
@@ -1045,6 +1128,7 @@ const walk = { yaw: 0, pitch: 0, pos: new THREE.Vector3(), keys: new Set(), joy:
 
 function setView(v) {
   if (v === view) return;
+  shadowDirty();
   const prev = view;
   view = v;
   document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -1679,8 +1763,8 @@ function el(tag, props = {}, kids = []) {
 function sec(t) {
   return el('div', { className: 'sec', textContent: t });
 }
-function btn(text, onclick, cls = '') {
-  return el('button', { className: 'btn ' + cls, textContent: text, onclick });
+function btn(text, onclick, cls = '', title = '') {
+  return el('button', { className: 'btn ' + cls, textContent: text, onclick, ...(title ? { title, ariaLabel: title } : {}) });
 }
 function btns(...b) {
   return el('div', { className: 'btns' }, b);
@@ -1793,6 +1877,7 @@ function deleteItem(it) {
   state.items = state.items.filter((i) => i.id !== it.id);
   const g = itemObjs.get(it.id);
   if (g) itemGroup.remove(g);
+  disposeGeo(g);
   itemObjs.delete(it.id);
   clearSelection();
   commit('Móvel excluído');
@@ -1869,7 +1954,8 @@ function wallPanel(w) {
         b.append(
           el('div', { className: 'list-item' }, [
             el('span', { textContent: `${name} · ${fmt(o.w)} m` }),
-            o.type === 'door' ? btn('↔', () => ((o.flip = !o.flip), rebuild(), commit()), '') : null,
+            o.type === 'door' ? btn('↔', () => ((o.flip = !o.flip), rebuild(), commit()), '', 'Abrir para o outro lado') : null,
+            o.type === 'door' ? btn('⇆', () => ((o.hinge = o.hinge === 'b' ? 'a' : 'b'), rebuild(), commit()), '', 'Trocar o lado da dobradiça') : null,
             btn('✕', () => {
               w.openings = w.openings.filter((x) => x !== o);
               rebuild();
@@ -1972,6 +2058,29 @@ function roomPanel(r) {
     }),
     el('p', { className: 'note', textContent: 'Muda as paredes em volta deste cômodo (os dois lados da parede).' })
   );
+  if (officeItems(r.id).length) {
+    b.append(
+      sec('Uso do cômodo'),
+      btns(btn(r.office ? '🛏️ Voltar a ser quarto' : '💼 Transformar em escritório', () => setOffice(r, !r.office), 'grow')),
+      el('p', { className: 'note', textContent: r.office ? 'Volta a cama e o guarda-roupa. Os móveis do escritório saem.' : 'Troca os móveis por mesa, cadeira, estante e sofá-cama. Os móveis do quarto saem.' })
+    );
+  }
+}
+const ROOM_NAMES = Object.fromEntries(defaultRooms().map((r) => [r.id, r.name]));
+function setOffice(r, on) {
+  state.items = state.items.filter((it) => !pointInPoly(it.x, it.z, r.poly));
+  const list = on ? officeItems(r.id) : bedroomItems(r.id);
+  for (const it of list) state.items.push(mkItem(it, newId('i')));
+  r.office = on;
+  if (on) {
+    r.bedName = r.name;
+    r.name = 'Escritório';
+  } else r.name = r.bedName || ROOM_NAMES[r.id] || r.name;
+  buildItems();
+  buildLabels();
+  contactDirty();
+  commit(on ? 'Agora é escritório' : 'Agora é quarto');
+  roomPanel(r);
 }
 function wallsOfRoom(r) {
   const res = [];
@@ -2178,7 +2287,8 @@ $('#file').onchange = async (e) => {
     const s = JSON.parse(await f.text());
     if (!s.walls || !s.rooms || !s.items) throw new Error('arquivo inválido');
     state = s;
-    state.version = 1;
+    state.version ??= 1;
+    if (!migrate(state)) throw new Error('versão desconhecida');
     rebuildAll();
     commit('Projeto aberto');
     clearSelection();
@@ -2421,6 +2531,8 @@ $('#rtBtn').onclick = toggleRealistic;
 // LOOP
 // =====================================================================
 const timer = new THREE.Timer();
+const lastView = new THREE.Matrix4(), lastProj = new THREE.Matrix4();
+let lastCam = null, lastW = 0, lastH = 0, drawnFrames = 0;
 function loop() {
   timer.update();
   const dt = Math.min(timer.getDelta(), 0.05);
@@ -2428,12 +2540,25 @@ function loop() {
   else if (view === '3d') controls3d.update();
   if (animateDoors(dt)) rtDirty();
   else controlsPlan.update();
+  if (contact.dirty) invalidate();
   updateContact();
   patchObject(scene);
   giFrame();
   if (rt.on && rt.pt && !rt.dirty) contact.group.visible = camera !== persp;
-  if (!rtFrame()) renderFrame();
-  updateLabels();
+  // só desenha se a câmera mexeu, se houve toque/tecla há pouco, ou se algo anima
+  camera.updateMatrixWorld();
+  const camMoved = camera !== lastCam || !lastView.equals(camera.matrixWorld) || !lastProj.equals(camera.projectionMatrix) || canvas.width !== lastW || canvas.height !== lastH;
+  if (camMoved) invalidate(150);
+  if (rt.on || view === 'walk' || drag.active || performance.now() < renderUntil) {
+    if (!rtFrame()) renderFrame();
+    updateLabels();
+    drawnFrames++;
+    lastCam = camera;
+    lastView.copy(camera.matrixWorld);
+    lastProj.copy(camera.projectionMatrix);
+    lastW = canvas.width;
+    lastH = canvas.height;
+  }
   requestAnimationFrame(loop);
 }
 
@@ -2458,7 +2583,7 @@ if (!localStorage.getItem(STORE_KEY + ':seen')) {
   localStorage.setItem(STORE_KEY + ':seen', '1');
 }
 window.__scene = scene;
-window.__dbg = { sun, hemi, contact, floorGroup, itemGroup, PG, gi, baker };
+window.__dbg = { sun, hemi, contact, floorGroup, itemGroup, PG, gi, baker, renderer, invalidate, get drawn() { return drawnFrames; } };
 window.__app = { get state() { return state; }, setView, setTool, select, walk, controls3d, persp };
 // usado nos testes automáticos: posição na tela de um ponto do chão
 window.__proj = (x, z) => {

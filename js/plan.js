@@ -35,16 +35,18 @@ function wall(a, b, opts = {}) {
       oh: o.oh ?? (o.type === 'window' ? 1.2 : 2.1),
       ...(o.entry ? { entry: true } : {}),
       ...(o.flip ? { flip: true } : {}),
+      ...(o.hinge ? { hinge: o.hinge } : {}),
       ...(o.open === false ? { open: false } : {}),
     })),
   };
 }
 
 const win = (at, w, sill = 1.0, oh = 1.2) => ({ type: 'window', at, w, sill, oh });
-const door = (at, w) => ({ type: 'door', at, w });
+// flip: abre para o lado -z local da parede. hinge 'b': dobradiça no fim da abertura.
+const door = (at, w, flip = false, hinge = 'a') => ({ type: 'door', at, w, flip, hinge });
 const slide = (at, w) => ({ type: 'slide', at, w, sill: 0, oh: 2.15 });
 // porta de entrada do apartamento (abre para dentro, começa fechada)
-const entry = (at, w) => ({ type: 'door', at, w, entry: true, flip: true, open: false });
+const entry = (at, w) => ({ type: 'door', at, w, entry: true, flip: true, hinge: 'b', open: false });
 
 export function defaultWalls() {
   uid = 1;
@@ -66,13 +68,13 @@ export function defaultWalls() {
     wall([985, 160], [985, 245]),
     wall([762, 88], [762, 375]), // quarto 2 x sala
     wall([475, 88], [475, 375]), // suíte x quarto 2
-    wall([115, 375], [475, 375], { openings: [door(68, 70), door(315, 72)] }), // suíte x wc / circ.
-    wall([475, 375], [762, 375], { openings: [door(48, 72)] }), // quarto 2 x circulação
+    wall([115, 375], [475, 375], { openings: [door(43, 70), door(315, 72, true, 'b')] }), // wc suíte (abre p/ dentro do wc) / suíte (abre p/ dentro da suíte)
+    wall([475, 375], [762, 375], { openings: [door(43, 72, true)] }), // quarto 2 x circulação (abre p/ dentro do quarto)
     wall([245, 375], [245, 520]), // wc suíte x wc social
     wall([245, 520], [245, 605], { shaft: true, t: 0.3 }), // shaft
-    wall([372, 375], [372, 605], { openings: [door(50, 70)] }), // wc social x circulação
+    wall([372, 375], [372, 605], { openings: [door(50, 70)] }), // wc social x circulação (abre p/ dentro do wc)
     wall([372, 605], [372, 745]), // quarto 1 x laje técnica
-    wall([372, 482], [728, 482], { openings: [door(245, 72)] }), // quarto 1 x circulação
+    wall([372, 482], [728, 482], { openings: [door(242, 72, false, 'b')] }), // quarto 1 x circulação (abre p/ dentro do quarto)
     wall([728, 482], [728, 745]), // quarto 1 x sala
   ];
 }
@@ -109,17 +111,18 @@ const I = (type, x, y, rot = 0, extra = {}) => ({ type, x: m(x, OX), z: m(y, OY)
 export function defaultItems() {
   return [
     // Suíte
-    I('tapete', 235, 255, 0, { w: 2.2, d: 1.8 }),
-    I('cama_casal', 230, 205, 0),
-    I('criado', 152, 118, 0),
-    I('criado', 310, 118, 0),
+    I('tapete', 255, 262, 0, { w: 2.2, d: 1.8 }),
+    I('cama_casal', 255, 205, 0),
+    I('criado', 148, 118, 0),
+    I('criado', 362, 118, 0),
     I('guarda_roupa', 448, 190, -90, { w: 1.8, d: 0.5 }),
     // Quarto 02
-    I('tapete_redondo', 555, 230, 0),
+    I('tapete_redondo', 610, 250, 0, { w: 1.2, d: 1.2 }),
     I('cama_solteiro', 660, 200, -90),
     I('criado', 735, 118, 0, { w: 0.4 }),
     I('guarda_roupa', 665, 345, 180, { w: 1.6, d: 0.5 }),
     I('escrivaninha', 505, 200, 90, { w: 1.0, d: 0.45 }),
+    I('cadeira_escritorio', 556, 200, -90),
     // Quarto 01
     I('cama_solteiro', 482, 525, 90),
     I('cama_solteiro', 482, 692, 90),
@@ -154,14 +157,7 @@ export function defaultItems() {
     I('mesa_redonda', 870, 80, 0),
     I('banqueta', 815, 80, 0),
     I('banqueta', 925, 80, 0),
-    // WC Suíte
-    I('pia_banheiro', 180, 400, 0),
-    I('vaso', 140, 468, 90),
-    I('box', 175, 560, 0, { w: 1.0, d: 0.8 }),
-    // WC Social
-    I('pia_banheiro', 309, 400, 0),
-    I('vaso', 347, 468, -90),
-    I('box', 314, 560, 0, { w: 0.98, d: 0.8 }),
+    ...bathItems(),
   ];
 }
 
@@ -170,3 +166,65 @@ export const DEFAULTS = {
   wallColor: '#efe9df',
   bg: '#d9cdb8',
 };
+
+// ---------- BANHEIROS ----------
+// Pia e vaso encostados na parede do meio (onde passa o shaft), fora do giro da porta.
+export function bathItems() {
+  return [
+    // WC Suíte (porta no canto de cima, à esquerda)
+    I('pia_banheiro', 217, 412, -90, { w: 0.5 }),
+    I('vaso', 207, 482, -90),
+    I('box', 176, 556, 0, { w: 1.0, d: 0.8 }),
+    // WC Social (porta na parede da direita, em cima)
+    I('pia_banheiro', 273, 412, 90, { w: 0.5 }),
+    I('vaso', 284, 487, 90),
+    I('box', 314, 556, 0, { w: 0.98, d: 0.8 }),
+  ];
+}
+
+// ---------- QUARTO <-> ESCRITÓRIO ----------
+// Móveis de cada opção, por cômodo (id do cômodo).
+export function bedroomItems(roomId) {
+  if (roomId === 'r2')
+    return [
+      I('tapete_redondo', 610, 250, 0, { w: 1.2, d: 1.2 }),
+      I('cama_solteiro', 660, 200, -90),
+      I('criado', 735, 118, 0, { w: 0.4 }),
+      I('guarda_roupa', 665, 345, 180, { w: 1.6, d: 0.5 }),
+      I('escrivaninha', 505, 200, 90, { w: 1.0, d: 0.45 }),
+      I('cadeira_escritorio', 556, 200, -90),
+    ];
+  if (roomId === 'r6')
+    return [
+      I('cama_solteiro', 482, 525, 90),
+      I('cama_solteiro', 482, 692, 90),
+      I('criado', 398, 608, 90, { w: 0.4 }),
+      I('guarda_roupa', 698, 612, -90, { w: 2.4, d: 0.5 }),
+    ];
+  return [];
+}
+export function officeItems(roomId) {
+  if (roomId === 'r2')
+    return [
+      // mesa embaixo da janela, estante, sofá-cama para visitas
+      I('escrivaninha', 600, 128, 0, { w: 1.4, d: 0.6 }),
+      I('cadeira_escritorio', 600, 180, 180),
+      I('estante', 739, 190, -90, { w: 0.9, d: 0.35, h: 1.8 }),
+      I('sofa', 665, 327, 180, { w: 1.8, d: 0.85, c1: '#9aa5a0' }),
+      I('tapete', 625, 238, 0, { w: 1.6, d: 1.1, c1: '#d8d2c4', c2: '#5d6b66' }),
+      I('luminaria', 510, 250, 0),
+      I('planta', 505, 120, 0),
+      I('quadro', 482, 200, 90, { w: 0.7, h: 0.5, elev: 1.3 }),
+    ];
+  if (roomId === 'r6')
+    return [
+      I('escrivaninha', 408, 590, 90, { w: 1.6, d: 0.6 }),
+      I('cadeira_escritorio', 466, 590, -90),
+      I('estante', 705, 640, -90, { w: 1.2, d: 0.35, h: 1.8 }),
+      I('sofa', 545, 692, 180, { w: 2.0, d: 0.9, c1: '#9aa5a0' }),
+      I('tapete', 550, 610, 0, { w: 1.4, d: 0.9, c1: '#d8d2c4', c2: '#5d6b66' }),
+      I('planta', 700, 520, 0),
+      I('luminaria', 405, 712, 0),
+    ];
+  return [];
+}

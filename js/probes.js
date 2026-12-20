@@ -257,6 +257,7 @@ export class ProbeBaker {
 
     const prevRT = renderer.getRenderTarget();
     const prevAuto = renderer.shadowMap.autoUpdate;
+    const prevNeeds = renderer.shadowMap.needsUpdate;
     const prevShadowEnabled = renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false;
@@ -279,6 +280,7 @@ export class ProbeBaker {
     rt.scissorTest = false;
     renderer.setRenderTarget(prevRT);
     renderer.shadowMap.autoUpdate = prevAuto;
+    renderer.shadowMap.needsUpdate = prevNeeds;
     renderer.shadowMap.enabled = prevShadowEnabled;
     PG.pgR.value = saved.r;
     PG.pgG.value = saved.g;

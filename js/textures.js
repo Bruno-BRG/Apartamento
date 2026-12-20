@@ -220,13 +220,37 @@ export function rugTexture(pattern) {
   const [c, g] = makeCanvas(512);
   g.fillStyle = '#fff';
   g.fillRect(0, 0, 512, 512);
+  const N = 512;
   if (pattern === 'geo') {
-    for (let k = 0; k < 26; k++) {
-      g.fillStyle = `rgba(0,0,0,${0.12 + r() * 0.25})`;
-      const x = r() * 480, y = r() * 480;
-      g.fillRect(x, y, 30 + r() * 140, 18 + r() * 26);
-      g.fillRect(x, y, 18 + r() * 20, 30 + r() * 100);
+    // tapete de lã: moldura em duas faixas e losangos finos no meio (sem blocos soltos)
+    g.strokeStyle = 'rgba(0,0,0,0.28)';
+    g.lineWidth = 14;
+    g.strokeRect(22, 22, N - 44, N - 44);
+    g.lineWidth = 3;
+    g.strokeRect(46, 46, N - 92, N - 92);
+    g.save();
+    g.beginPath();
+    g.rect(58, 58, N - 116, N - 116);
+    g.clip();
+    g.strokeStyle = 'rgba(0,0,0,0.16)';
+    g.lineWidth = 2.5;
+    const step = 66;
+    for (let k = -N; k < 2 * N; k += step) {
+      g.beginPath();
+      g.moveTo(k, 0);
+      g.lineTo(k + N, N);
+      g.moveTo(k, N);
+      g.lineTo(k + N, 0);
+      g.stroke();
     }
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    for (let y = 58 + step / 2; y < N; y += step / 2)
+      for (let x = 58 + ((y / (step / 2)) % 2 ? step / 2 : 0); x < N; x += step) {
+        g.beginPath();
+        g.arc(x - 25, y - 25, 4, 0, Math.PI * 2);
+        g.fill();
+      }
+    g.restore();
   } else {
     g.strokeStyle = 'rgba(0,0,0,0.25)';
     g.lineWidth = 10;
@@ -234,8 +258,18 @@ export function rugTexture(pattern) {
     g.lineWidth = 3;
     g.strokeRect(48, 48, 416, 416);
   }
+  // fios: ruído fino da trama
+  const img = g.getImageData(0, 0, N, N);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 0.9 + r() * 0.1;
+    img.data[i] *= v;
+    img.data[i + 1] *= v;
+    img.data[i + 2] *= v;
+  }
+  g.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
   cache.set(key, tex);
   return tex;
 }

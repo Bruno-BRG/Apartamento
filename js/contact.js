@@ -73,7 +73,7 @@ export class ContactShadows {
 
   // área coberta (centro e tamanho em metros)
   setArea(cx, cz, w, d) {
-    this.group.position.set(cx, 0.006, cz);
+    this.group.position.set(cx, 0.018, cz); // acima dos tapetes (topo em 0.013)
     this.plane.scale.set(w, -d, 1);
     this.blurPlane.scale.set(w, d, 1);
     this.cam.left = -w / 2;
@@ -112,6 +112,8 @@ export class ContactShadows {
     const prevTarget = r.getRenderTarget();
     const prevClear = r.getClearAlpha();
     const prevAuto = r.shadowMap.autoUpdate;
+    const prevNeeds = r.shadowMap.needsUpdate; // não gasta a atualização pendente da sombra da cena
+    r.shadowMap.needsUpdate = false;
     const vis = hide.map((o) => o.visible);
     hide.forEach((o) => (o.visible = false));
     this.plane.visible = false;
@@ -129,6 +131,7 @@ export class ContactShadows {
     r.setRenderTarget(prevTarget);
     r.setClearAlpha(prevClear);
     r.shadowMap.autoUpdate = prevAuto;
+    r.shadowMap.needsUpdate = prevNeeds;
     scene.background = prevBg;
     hide.forEach((o, i) => (o.visible = vis[i]));
     this.plane.visible = true;
