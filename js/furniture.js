@@ -56,10 +56,10 @@ export function mat(color, kind = 'plain') {
       m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, side: THREE.DoubleSide });
       break;
     case 'shade': // cúpula de tecido iluminada por dentro
-      m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.55, roughness: 0.9, side: THREE.DoubleSide });
+      m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.1, roughness: 0.9, side: THREE.DoubleSide });
       break;
     case 'emissive':
-      m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.9 });
+      m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 2.6 }); // forte: acende o bloom
       break;
     case 'screen':
       m = new THREE.MeshPhysicalMaterial({ color: '#07080a', roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.03 });

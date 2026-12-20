@@ -11,6 +11,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ContactShadows } from './contact.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PG, patchObject, ProbeBaker } from './probes.js';
 
 // =====================================================================
 // ESTADO
@@ -75,6 +78,7 @@ state.settings.quality ??= isTouch ? 'leve' : 'alto';
 const history = { list: [JSON.stringify(state)], i: 0 };
 function commit(msg) {
   rtDirty();
+  giDirty();
   history.list = history.list.slice(0, history.i + 1);
   history.list.push(JSON.stringify(state));
   if (history.list.length > 100) history.list.shift();
@@ -99,6 +103,7 @@ function redo() {
   restore();
 }
 function restore() {
+  giDirty();
   state = JSON.parse(history.list[history.i]);
   const sel = selection;
   rebuildAll();
@@ -243,14 +248,225 @@ gtao.output = GTAOPass.OUTPUT.Default;
 gtao.blendIntensity = 1.0;
 gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 2, scale: 1.6, samples: 16 });
 gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+// bloom: brilho suave em volta de lâmpadas e reflexos fortes
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.5, 1.6);
 composer.addPass(renderPass);
 composer.addPass(gtao);
+composer.addPass(bloom);
 composer.addPass(new OutputPass());
+// =====================================================================
+// LUZ REBATIDA: GRADE DE SONDAS (como nos jogos)
+// =====================================================================
+// Calcula a luz que rebate em paredes, piso e móveis numa grade 3D de pontos.
+// Recalcula sozinho (em segundo plano) quando algo muda.
+const baker = new ProbeBaker(renderer, 16);
+const gi = { active: false, dirty: true, at: 0, el: null };
+const GI_GAIN = 2.4; // ganho artístico da luz rebatida (o olho se adapta ao interior)
+function giDirty(delay = 700) {
+  gi.dirty = true;
+  gi.at = performance.now() + delay;
+}
+function giInfo(text) {
+  if (!gi.el) {
+    gi.el = document.createElement('div');
+    gi.el.className = 'gi-info';
+    document.body.appendChild(gi.el);
+  }
+  gi.el.textContent = text || '';
+  gi.el.classList.toggle('show', !!text);
+}
+// cópia simplificada da cena, só para o cálculo: poucas malhas juntas por material
+function buildProxy() {
+  const px = new THREE.Scene();
+  const byMat = new Map();
+  const put = (geo, m, matrix) => {
+    let g = geo.index ? geo.toNonIndexed() : geo.clone();
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    if (!g.attributes.normal) g.computeVertexNormals();
+    g.clearGroups();
+    g.applyMatrix4(matrix);
+    if (!byMat.has(m)) byMat.set(m, []);
+    byMat.get(m).push(g);
+  };
+  const addMeshes = (root) => {
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!m || m.transparent || m === glassMat || !m.visible) return;
+      put(o.geometry, m, o.matrixWorld);
+    });
+  };
+  // paredes sempre inteiras (mesmo com o corte "baixa" na tela)
+  const cut = state.settings.cut;
+  state.settings.cut = 'full';
+  const savedPivots = doorPivots.slice();
+  const tmpMats = [];
+  for (const w of state.walls)
+    if (!w.removed) {
+      const g = buildWall(w);
+      tmpMats.push(g.userData.mat);
+      addMeshes(g);
+    }
+  px.userData.tmpMats = tmpMats;
+  doorPivots.length = 0;
+  doorPivots.push(...savedPivots);
+  state.settings.cut = cut;
+  addMeshes(floorGroup);
+  const cv = ceilGroup.visible;
+  ceilGroup.visible = true;
+  addMeshes(ceilGroup);
+  ceilGroup.visible = cv;
+  addMeshes(ground);
+  addMeshes(slab);
+  for (const [m, list] of byMat) {
+    const mesh = new THREE.Mesh(mergeGeometries(list, false), m);
+    mesh.castShadow = mesh.receiveShadow = true;
+    px.add(mesh);
+    list.forEach((g) => g.dispose());
+  }
+  // móveis: uma caixa colorida por móvel (a cor é o que importa para a luz rebatida)
+  const boxes = [];
+  for (const it of state.items) {
+    if (/tapete|pendente/.test(it.type)) continue;
+    const g = new THREE.BoxGeometry(it.w, it.h, it.d).toNonIndexed();
+    g.translate(0, (it.elev || 0) + it.h / 2, 0);
+    g.rotateY(deg(it.rot || 0));
+    g.translate(it.x, 0, it.z);
+    const c = new THREE.Color(it.c1);
+    const col = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < col.length; i += 3) col.set([c.r, c.g, c.b], i);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    boxes.push(g);
+  }
+  if (boxes.length) {
+    const im = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const mesh = new THREE.Mesh(mergeGeometries(boxes, false), im);
+    mesh.castShadow = mesh.receiveShadow = true;
+    px.add(mesh);
+  }
+  // céu (entra pelas janelas)
+  const night = state.settings.night;
+  const sky = new THREE.SphereGeometry(45, 24, 12);
+  const sc = new Float32Array(sky.attributes.position.count * 3);
+  const top = night ? new THREE.Color(0.006, 0.008, 0.016) : new THREE.Color(0.5, 0.72, 1.25);
+  const hor = night ? new THREE.Color(0.01, 0.01, 0.015) : new THREE.Color(1.15, 1.12, 1.05);
+  for (let i = 0; i < sky.attributes.position.count; i++) {
+    const t = Math.max(0, sky.attributes.position.getY(i) / 45);
+    const c = hor.clone().lerp(top, Math.pow(t, 0.6));
+    sc.set([c.r, c.g, c.b], i * 3);
+  }
+  sky.setAttribute('color', new THREE.BufferAttribute(sc, 3));
+  const skyMesh = new THREE.Mesh(sky, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false }));
+  skyMesh.position.copy(center);
+  px.add(skyMesh);
+  // sol (com sombra própria) e lâmpadas
+  const s2 = new THREE.DirectionalLight(sun.color, sun.intensity);
+  s2.position.set(center.x + 5, 14, center.z + 7);
+  s2.target.position.copy(center);
+  s2.castShadow = true;
+  s2.shadow.mapSize.set(2048, 2048);
+  Object.assign(s2.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
+  s2.shadow.bias = sun.shadow.bias;
+  s2.shadow.normalBias = sun.shadow.normalBias;
+  px.add(s2, s2.target);
+  if (night) nightLights.traverse((o) => {
+    if (o.isPointLight) {
+      const l = new THREE.PointLight(o.color, o.intensity, o.distance, o.decay);
+      l.position.copy(o.position);
+      px.add(l);
+    }
+  });
+  patchObject(px);
+  return px;
+}
+function disposeProxy(px) {
+  (px.userData.tmpMats || []).forEach((m) => m.dispose());
+  px.traverse((o) => {
+    if (o.isMesh) o.geometry.dispose();
+    if (o.isLight && o.shadow?.map) o.shadow.map.dispose();
+  });
+}
+function probeValid(x, y, z) {
+  if (!state.rooms.some((r) => pointInPoly(x, z, r.poly))) return false;
+  for (const w of state.walls) {
+    if (w.removed) continue;
+    const dx = w.b[0] - w.a[0], dz = w.b[1] - w.a[1];
+    const len2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - w.a[0]) * dx + (z - w.a[1]) * dz) / len2));
+    const d = Math.hypot(x - (w.a[0] + dx * t), z - (w.a[1] + dz * t));
+    if (d < w.t / 2 + 0.06 && y < (w.h ?? state.settings.wallHeight)) return false;
+  }
+  for (const it of state.items) {
+    if (/tapete|pendente/.test(it.type)) continue;
+    const e = it.elev || 0;
+    if (y < e - 0.05 || y > e + it.h + 0.05) continue;
+    const a = deg(it.rot || 0), c = Math.cos(a), s = Math.sin(a);
+    const lx = (x - it.x) * c - (z - it.z) * s, lz = (x - it.x) * s + (z - it.z) * c;
+    if (Math.abs(lx) < it.w / 2 + 0.05 && Math.abs(lz) < it.d / 2 + 0.05) return false;
+  }
+  return true;
+}
+let giProxy = null;
+function startBake() {
+  gi.dirty = false;
+  gi.night = state.settings.night;
+  if (!baker.supported) return;
+  const q = Q().gi;
+  if (giProxy) disposeProxy(giProxy);
+  giProxy = buildProxy();
+  const H = state.settings.wallHeight;
+  const sx = B.max.x - B.min.x, sz = B.max.y - B.min.y;
+  const nx = Math.max(2, Math.round(sx / q.sp) + 1), nz = Math.max(2, Math.round(sz / q.sp) + 1), ny = 3;
+  const min = new THREE.Vector3(B.min.x, 0.3, B.min.y);
+  const step = new THREE.Vector3(sx / (nx - 1), (H - 0.6) / (ny - 1), sz / (nz - 1));
+  const positions = [], valid = [];
+  for (let z = 0; z < nz; z++)
+    for (let y = 0; y < ny; y++)
+      for (let x = 0; x < nx; x++) {
+        const p = [min.x + x * step.x, min.y + y * step.y, min.z + z * step.z];
+        positions.push(p);
+        valid.push(probeValid(p[0], p[1], p[2]) ? 1 : 0);
+      }
+  const t0 = performance.now();
+  baker.start({
+    scene: giProxy,
+    min,
+    step,
+    dims: new THREE.Vector3(nx, ny, nz),
+    positions,
+    valid,
+    bounces: q.bounces,
+    batch: q.batch,
+    onDone: () => {
+      gi.ms = Math.round(performance.now() - t0);
+      if (!gi.active) {
+        gi.active = true;
+        applyLighting();
+      }
+      PG.pgOn.value = GI_GAIN;
+      disposeProxy(giProxy);
+      giProxy = null;
+      giInfo('');
+    },
+  });
+}
+function giFrame() {
+  if (gi.dirty && performance.now() > gi.at && !drag.active && !rt.on) startBake();
+  if (baker.busy) {
+    baker.step();
+    giInfo(`Calculando luz rebatida… ${Math.round(baker.progress * 100)}%`);
+  }
+}
+
 // Níveis de qualidade: Leve (celular fraco) · Médio · Alto (GTAO em tempo real)
 const QUALITY = {
-  leve: { label: 'Leve', pr: 1.25, shadow: 1024, ao: false, det: 1 },
-  medio: { label: 'Médio', pr: 1.75, shadow: 2048, ao: false, det: 1.4 },
-  alto: { label: 'Alto', pr: 2, shadow: 4096, ao: true, det: 2 },
+  // gi = grade de sondas: espaço entre sondas (m), rebatidas, sondas por frame no cálculo
+  // soft = amostras da sombra suave (0 = sombra normal)
+  leve: { label: 'Leve', pr: 1.25, shadow: 1024, ao: false, bloom: false, soft: 0, det: 1, gi: { sp: 0.75, bounces: 1, batch: 12 } },
+  medio: { label: 'Médio', pr: 1.75, shadow: 2048, ao: false, bloom: true, soft: 12, det: 1.4, gi: { sp: 0.6, bounces: 2, batch: 24 } },
+  alto: { label: 'Alto', pr: 2, shadow: 4096, ao: true, bloom: true, soft: 20, det: 2, gi: { sp: 0.45, bounces: 2, batch: 40 } },
 };
 const Q = () => QUALITY[state.settings.quality] || QUALITY.medio;
 setDetail(Q().det);
@@ -261,6 +477,10 @@ function applyQuality() {
     rtDirty();
   }
   renderer.setPixelRatio(Math.min(devicePixelRatio, q.pr));
+  gtao.enabled = q.ao;
+  bloom.enabled = q.bloom;
+  updateSoft();
+  giDirty(0);
   if (sun.shadow.mapSize.x !== q.shadow) {
     sun.shadow.mapSize.set(q.shadow, q.shadow);
     if (sun.shadow.map) {
@@ -270,8 +490,13 @@ function applyQuality() {
   }
   resize();
 }
+function updateSoft() {
+  const c = sun.shadow.camera;
+  PG.uSoft.value.set(Q().soft, 1 / (c.right - c.left), 1 / (c.far - c.near), 0.035);
+}
 function renderFrame() {
-  if (Q().ao && camera === persp) composer.render();
+  const q = Q();
+  if ((q.ao || q.bloom) && camera === persp) composer.render();
   else renderer.render(scene, camera);
 }
 
@@ -616,6 +841,7 @@ function animateDoors(dt) {
         p.userData.moving = false;
         contactDirty();
         rtDirty();
+        giDirty();
       }
       continue;
     }
@@ -732,7 +958,12 @@ function applyLighting() {
     scene.environment = rt.savedEnv;
     scene.backgroundIntensity = 1;
   }
+  if (gi.active) {
+    // a luz rebatida vem da grade de sondas: a luz "chapada" quase some
+    hemi.intensity *= 0.18;
+  }
   rtDirty();
+  if (gi.night !== night) giDirty(); // só dia/noite muda a luz rebatida
   renderer.shadowMap.enabled = state.settings.shadows;
   sun.castShadow = state.settings.shadows;
   scene.traverse((o) => {
@@ -2198,6 +2429,8 @@ function loop() {
   if (animateDoors(dt)) rtDirty();
   else controlsPlan.update();
   updateContact();
+  patchObject(scene);
+  giFrame();
   if (rt.on && rt.pt && !rt.dirty) contact.group.visible = camera !== persp;
   if (!rtFrame()) renderFrame();
   updateLabels();
@@ -2225,7 +2458,7 @@ if (!localStorage.getItem(STORE_KEY + ':seen')) {
   localStorage.setItem(STORE_KEY + ':seen', '1');
 }
 window.__scene = scene;
-window.__dbg = { sun, hemi, contact, floorGroup, itemGroup };
+window.__dbg = { sun, hemi, contact, floorGroup, itemGroup, PG, gi, baker };
 window.__app = { get state() { return state; }, setView, setTool, select, walk, controls3d, persp };
 // usado nos testes automáticos: posição na tela de um ponto do chão
 window.__proj = (x, z) => {

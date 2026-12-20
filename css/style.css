@@ -217,3 +217,11 @@ body.walk .toolbar button:not(#rtBtn):not(#night) { display: none; }
 }
 .rt-info.show { display: block; }
 @media (max-width: 760px) { .rt-info { bottom: auto; top: calc(62px + var(--safe-t)); right: 8px; } }
+
+/* aviso pequeno enquanto calcula a luz rebatida */
+.gi-info {
+  position: fixed; left: 50%; transform: translateX(-50%); top: calc(64px + var(--safe-t)); display: none;
+  background: rgba(30, 28, 25, 0.66); color: #fff; padding: 5px 11px; border-radius: 999px; font-size: 11.5px;
+  backdrop-filter: blur(6px); pointer-events: none; z-index: 5;
+}
+.gi-info.show { display: block; }

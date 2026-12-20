@@ -38,8 +38,13 @@ O container usa nginx com gzip e cache longo para `vendor/` (bibliotecas).
   e colocar portas, janelas e portas de vidro.
 - **Pisos:** laminado, taco, porcelanato, cerâmica, cimento queimado, mármore, carpete, liso; com cor.
 - **Qualidade:** Leve (padrão no celular), Médio e Alto (padrão no computador).
-  O Leve usa sombra de contato "assada" (calculada só quando algo muda), então fica leve e realista.
-  O Alto adiciona oclusão de ambiente (GTAO) em tempo real.
+  - **Luz rebatida (grade de sondas):** como nos jogos. A luz que rebate em paredes, piso e
+    móveis é calculada numa grade 3D de pontos, em segundo plano, quando algo muda
+    (móvel, parede, porta, dia/noite). Depois custa quase nada para desenhar.
+    Leve: grade de 75 cm, 1 rebatida · Médio: 60 cm, 2 rebatidas · Alto: 45 cm, 2 rebatidas.
+  - **Sombra suave:** perto do objeto a sombra é nítida, longe ela borra (Médio e Alto).
+  - **Bloom:** brilho suave em volta de lâmpadas e reflexos fortes (Médio e Alto).
+  - **Sombra de contato** "assada" embaixo dos móveis (todos) e **GTAO** em tempo real (Alto).
 - **Luz:** dia e noite, sombras e o modo **Realista**:
   path tracing na placa de vídeo do aparelho (luz indireta, reflexos, sombras suaves).
   A imagem melhora enquanto a câmera fica parada.
