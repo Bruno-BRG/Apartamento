@@ -15,16 +15,32 @@ python3 -m http.server 8000
 
 Também funciona no GitHub Pages ou em qualquer hospedagem de arquivos estáticos.
 
+## Deploy no Coolify
+
+1. No Coolify: **New Resource → Public/Private Repository**, escolha este repositório e a branch.
+2. **Build Pack:** `Dockerfile`. **Porta:** `80`.
+3. Em **Domains**, coloque o endereço (ex.: `https://ape.seudominio.com`). O código funciona em
+   qualquer domínio ou subdomínio; não precisa mudar nada no código.
+4. Health check: `GET /healthz` responde `ok`.
+
+O container usa nginx com gzip e cache longo para `vendor/` (bibliotecas).
+
 ## O que dá para fazer
 
 - **3 visões:** 3D (girar e dar zoom), Planta (vista de cima) e Andar (primeira pessoa, com joystick no celular).
 - **Móveis:** mais de 40 tipos (quarto, sala, jantar, cozinha, serviço, banheiro, decoração).
   Mover, girar, duplicar, excluir, mudar largura, profundidade, altura, altura do chão e 2 cores.
+  Os modelos têm detalhe: almofadas estofadas, frestas e puxadores nas portas, cuba e torneira,
+  folhas de verdade nas plantas, livros, louça. Tecido com brilho suave, madeira envernizada,
+  louça esmaltada, cromado.
 - **Paredes:** derrubar, levantar de novo, desenhar parede nova, meia parede, espessura,
   cor, textura (pintura, grafiato, azulejo, metrô, tijolinho, ripado, cimento, pedra, mármore),
   e colocar portas, janelas e portas de vidro.
 - **Pisos:** laminado, taco, porcelanato, cerâmica, cimento queimado, mármore, carpete, liso; com cor.
-- **Luz:** dia e noite, sombras, sombra de contato (GTAO) e o modo **Realista**:
+- **Qualidade:** Leve (padrão no celular), Médio e Alto (padrão no computador).
+  O Leve usa sombra de contato "assada" (calculada só quando algo muda), então fica leve e realista.
+  O Alto adiciona oclusão de ambiente (GTAO) em tempo real.
+- **Luz:** dia e noite, sombras e o modo **Realista**:
   path tracing na placa de vídeo do aparelho (luz indireta, reflexos, sombras suaves).
   A imagem melhora enquanto a câmera fica parada.
 - **Trena** para medir, nomes e áreas dos cômodos, desfazer/refazer.

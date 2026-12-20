@@ -1975,7 +1975,39 @@ function rtFrame() {
     helperGroup.visible = false;
     contact.group.visible = false; // o path tracer calcula a sombra de verdade
     scene.updateMatrixWorld(true);
+    // o path tracer só entende 1 material por malha: divide as malhas com
+    // vários materiais (paredes, tapete) em partes, só durante a leitura
+    const multi = [];
+    scene.traverseVisible((o) => {
+      if (o.isMesh && Array.isArray(o.material)) multi.push(o);
+    });
+    const parts = [];
+    for (const o of multi) {
+      const src = o.geometry;
+      for (const gr of src.groups) {
+        const m = o.material[gr.materialIndex];
+        if (!m || !m.visible) continue;
+        const geo = new THREE.BufferGeometry();
+        for (const k in src.attributes) geo.setAttribute(k, src.attributes[k]);
+        const end = Math.min(gr.start + gr.count, src.index ? src.index.count : src.attributes.position.count);
+        const idx = new Uint32Array(Math.max(0, end - gr.start));
+        for (let i = 0; i < idx.length; i++) idx[i] = src.index ? src.index.getX(gr.start + i) : gr.start + i;
+        geo.setIndex(new THREE.BufferAttribute(idx, 1));
+        const part = new THREE.Mesh(geo, m);
+        part.matrixAutoUpdate = false;
+        part.matrix.copy(o.matrixWorld);
+        part.matrixWorld.copy(o.matrixWorld);
+        scene.add(part);
+        parts.push(part);
+      }
+      o.visible = false;
+    }
     rt.pt.setScene(scene, camera);
+    for (const o of multi) o.visible = true;
+    for (const p of parts) {
+      scene.remove(p);
+      p.geometry.setIndex(null);
+    }
     helperGroup.visible = true;
     contact.group.visible = true;
     rt.dirty = false;
@@ -2032,7 +2064,7 @@ if (!localStorage.getItem(STORE_KEY + ':seen')) {
 }
 window.__scene = scene;
 window.__dbg = { sun, hemi, contact, floorGroup, itemGroup };
-window.__app = { get state() { return state; }, setView, setTool, select };
+window.__app = { get state() { return state; }, setView, setTool, select, walk, controls3d, persp };
 // usado nos testes automáticos: posição na tela de um ponto do chão
 window.__proj = (x, z) => {
   const v = new THREE.Vector3(x, 0, z).project(camera);
