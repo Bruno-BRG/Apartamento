@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { defaultWalls, defaultRooms, defaultItems, DEFAULTS } from './plan.js';
-import { CATALOG, CATALOG_BY_TYPE, buildItem, mat } from './furniture.js';
-import { FLOORS, floorTexture, WALLS, wallTexture } from './textures.js';
+import { CATALOG, CATALOG_BY_TYPE, buildItem, mat, setDetail } from './furniture.js';
+import { fitItem } from './fit.js';
+import { FLOORS, floorTexture, WALLS, wallTexture, woodTexture } from './textures.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -27,7 +29,7 @@ function freshState() {
     return { id: 'i' + i, w: def.w, d: def.d, h: def.h, c1: def.c1, c2: def.c2, elev: def.elev ?? 0, ...it };
   });
   return {
-    version: 1,
+    version: 2,
     walls: defaultWalls(),
     rooms: defaultRooms(),
     items,
@@ -46,10 +48,24 @@ function freshState() {
   };
 }
 
+// v1 -> v2: coloca a porta de entrada (no lugar da janela errada da fachada da sala)
+function migrateV2(st) {
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.05;
+  const ref = defaultWalls().find((w) => w.openings.some((o) => o.entry));
+  const w = ref && st.walls.find((x) => near(x.a, ref.a) && near(x.b, ref.b));
+  if (w && !w.openings.some((o) => o.entry)) {
+    const door = ref.openings.find((o) => o.entry);
+    w.openings = w.openings.filter((o) => Math.abs(o.at - door.at) > 0.6);
+    w.openings.push({ ...door, id: newId('o') });
+  }
+  st.version = 2;
+}
+
 let state;
 try {
   state = JSON.parse(localStorage.getItem(STORE_KEY)) || freshState();
-  if (state.version !== 1) state = freshState();
+  if (state.version === 1) migrateV2(state);
+  if (state.version !== 2) state = freshState();
 } catch {
   state = freshState();
 }
@@ -232,13 +248,18 @@ composer.addPass(gtao);
 composer.addPass(new OutputPass());
 // Níveis de qualidade: Leve (celular fraco) · Médio · Alto (GTAO em tempo real)
 const QUALITY = {
-  leve: { label: 'Leve', pr: 1.25, shadow: 1024, ao: false },
-  medio: { label: 'Médio', pr: 1.75, shadow: 2048, ao: false },
-  alto: { label: 'Alto', pr: 2, shadow: 4096, ao: true },
+  leve: { label: 'Leve', pr: 1.25, shadow: 1024, ao: false, det: 1 },
+  medio: { label: 'Médio', pr: 1.75, shadow: 2048, ao: false, det: 1.4 },
+  alto: { label: 'Alto', pr: 2, shadow: 4096, ao: true, det: 2 },
 };
 const Q = () => QUALITY[state.settings.quality] || QUALITY.medio;
+setDetail(Q().det);
 function applyQuality() {
   const q = Q();
+  if (setDetail(q.det)) {
+    buildItems(); // mais ou menos segmentos nas formas curvas
+    rtDirty();
+  }
   renderer.setPixelRatio(Math.min(devicePixelRatio, q.pr));
   if (sun.shadow.mapSize.x !== q.shadow) {
     sun.shadow.mapSize.set(q.shadow, q.shadow);
@@ -365,7 +386,13 @@ const wallObjs = new Map();
 const topMat = new THREE.MeshStandardMaterial({ color: '#3b3631', roughness: 0.9 });
 const frameMat = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.5, metalness: 0.4 });
 const glassMat = new THREE.MeshPhysicalMaterial({ color: '#cfe6f0', roughness: 0.05, transparent: true, opacity: 0.28, depthWrite: false });
-const doorMat = new THREE.MeshStandardMaterial({ color: '#f3efe8', roughness: 0.6 });
+const doorLeafMat = new THREE.MeshPhysicalMaterial({ color: '#f4f1ea', roughness: 0.4, clearcoat: 0.4, clearcoatRoughness: 0.35 });
+const doorLeafEntry = new THREE.MeshPhysicalMaterial({ color: '#8a5d3b', roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.4, map: woodTexture() });
+const doorGroove = new THREE.MeshStandardMaterial({ color: '#4a3220', roughness: 0.8 });
+const doorFrame = new THREE.MeshStandardMaterial({ color: '#f1ede6', roughness: 0.45 });
+const doorFrameEntry = new THREE.MeshStandardMaterial({ color: '#6e4a2f', roughness: 0.55 });
+const handleMat = new THREE.MeshStandardMaterial({ color: '#d0d3d6', roughness: 0.15, metalness: 1 });
+const doorPivots = [];
 
 function wallLen(w) {
   return Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
@@ -409,7 +436,8 @@ function buildWall(w) {
   const piece = (x0, x1, y0, y1) => {
     y1 = Math.min(y1, DH);
     if (x1 - x0 < 0.005 || y1 - y0 < 0.005) return;
-    const geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, w.t);
+    // 1 mm de sobra em cada lado: sem frestas entre as peças da parede
+    const geo = new THREE.BoxGeometry(x1 - x0 + 0.002, y1 - y0 + (y0 > 0 ? 0.002 : 0), w.t);
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     wallUV(geo, cx, cy);
     const mesh = new THREE.Mesh(geo, w.glass ? glassMat : mats);
@@ -486,26 +514,140 @@ function addOpeningDetail(g, o, x0, x1, top, t, DH) {
     }
   } else if (o.type === 'door') {
     const ft = 0.035;
-    fr(ft, top, t + 0.02, x0 + ft / 2, top / 2);
-    fr(ft, top, t + 0.02, x1 - ft / 2, top / 2);
-    fr(w, ft, t + 0.02, cx, top - ft / 2);
-    // folha da porta, aberta a 90°
-    const leafH = Math.min(top - 0.02, DH);
+    const jamb = o.entry ? doorFrameEntry : doorFrame;
+    const frm = (fw, fh, fd, x, y) => {
+      if (y - fh / 2 > DH) return;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, fd), jamb);
+      m.position.set(x, y, 0);
+      m.castShadow = true;
+      g.add(m);
+    };
+    // batente e guarnição dos dois lados
+    frm(ft, top, t + 0.03, x0 + ft / 2, top / 2);
+    frm(ft, top, t + 0.03, x1 - ft / 2, top / 2);
+    frm(w, ft, t + 0.03, cx, top - ft / 2);
+    const leafH = Math.min(top - ft - 0.01, DH);
     if (leafH > 0.05) {
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(w - 0.08, leafH, 0.035), doorMat);
+      const side = o.flip ? -1 : 1; // lado para onde a porta abre
+      const lw = w - 2 * ft - 0.006;
+      const lt = o.entry ? 0.045 : 0.035;
       const pivot = new THREE.Group();
-      pivot.position.set(x0 + 0.04, 0, t / 2);
-      pivot.rotation.y = -Math.PI / 2 + (o.flip ? Math.PI : 0);
-      leaf.position.set((w - 0.08) / 2, leafH / 2, 0.02);
-      leaf.castShadow = true;
-      pivot.add(leaf);
+      pivot.position.set(x0 + ft + 0.003, 0.008, side * (t / 2 - lt / 2 - 0.005));
+      const leafG = new THREE.Group();
+      leafG.position.set(lw / 2, 0, 0);
+      pivot.add(leafG);
+      const tag = { door: { wallId: g.userData.id, oid: o.id } };
+      const part = (geo, m, x, y, z) => {
+        const mesh = new THREE.Mesh(geo, m);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = { ...tag };
+        leafG.add(mesh);
+        return mesh;
+      };
+      const lm = o.entry ? doorLeafEntry : doorLeafMat;
+      part(new RoundedBoxGeometry(lw, leafH, lt, 2, 0.004), lm, 0, leafH / 2, 0);
+      // frisos (relevo) nos dois lados
+      const n = o.entry ? 4 : 2;
+      for (const sz of [-1, 1])
+        for (let i = 0; i < n; i++) {
+          const ph = (leafH - 0.25) / n;
+          if (o.entry) part(new THREE.BoxGeometry(lw - 0.16, 0.012, 0.004), doorGroove, 0, 0.15 + ph * (i + 0.5) + ph / 2 - 0.006, sz * (lt / 2 + 0.001));
+          else part(new THREE.BoxGeometry(lw - 0.2, ph - 0.1, 0.006), lm, 0, 0.12 + ph * i + ph / 2, sz * (lt / 2 + 0.002));
+        }
+      // maçaneta de alavanca, nos dois lados, do lado oposto às dobradiças
+      const hx = lw / 2 - 0.07;
+      for (const sz of [-1, 1]) {
+        const rose = part(new THREE.CylinderGeometry(0.026, 0.026, 0.01, 24), handleMat, hx, 1.02, sz * (lt / 2 + 0.005));
+        rose.rotation.x = Math.PI / 2;
+        const neck = part(new THREE.CylinderGeometry(0.009, 0.009, 0.05, 12), handleMat, hx, 1.02, sz * (lt / 2 + 0.03));
+        neck.rotation.x = Math.PI / 2;
+        const lever = part(new RoundedBoxGeometry(0.13, 0.018, 0.022, 2, 0.008), handleMat, hx - 0.06, 1.02, sz * (lt / 2 + 0.055));
+        void lever;
+        if (o.entry && sz === side) {
+          // olho mágico e fechadura
+          const key = part(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 20), handleMat, hx, 0.88, sz * (lt / 2 + 0.006));
+          key.rotation.x = Math.PI / 2;
+        }
+      }
+      if (o.entry) {
+        const eye = part(new THREE.CylinderGeometry(0.012, 0.012, lt + 0.01, 16), handleMat, 0, 1.55, 0);
+        eye.rotation.x = Math.PI / 2;
+      }
+      // dobradiças
+      for (const hy of [0.2, leafH / 2, leafH - 0.2]) {
+        const h = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.09, 12), handleMat);
+        h.position.set(-0.002, hy, side * (lt / 2));
+        pivot.add(h);
+      }
+      const openA = -side * Math.PI * 0.49;
+      const target = o.open === false ? 0 : openA;
+      pivot.rotation.y = target;
+      pivot.userData = { opening: o, openA };
       g.add(pivot);
+      doorPivots.push(pivot);
     }
   }
 }
 
+// ---- abrir / fechar portas ----
+function findOpening(wallId, oid) {
+  const w = state.walls.find((x) => x.id === wallId);
+  return w && w.openings.find((o) => o.id === oid);
+}
+function toggleDoor(tag) {
+  const o = findOpening(tag.wallId, tag.oid);
+  if (!o) return;
+  o.open = o.open === false;
+  save();
+  history.list[history.i] = JSON.stringify(state); // não vira um passo de desfazer
+  toast(o.open ? 'Porta aberta' : 'Porta fechada');
+}
+function animateDoors(dt) {
+  let moving = false;
+  for (const p of doorPivots) {
+    const o = p.userData.opening;
+    const target = o.open === false ? 0 : p.userData.openA;
+    const d = target - p.rotation.y;
+    if (Math.abs(d) < 0.002) {
+      if (p.userData.moving) {
+        p.rotation.y = target;
+        p.userData.moving = false;
+        contactDirty();
+        rtDirty();
+      }
+      continue;
+    }
+    p.userData.moving = moving = true;
+    p.rotation.y += d * Math.min(1, dt * 7);
+  }
+  return moving;
+}
+// porta na frente da câmera (modo andar)
+function doorAhead() {
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  raycaster.far = 2.6;
+  const hits = raycaster.intersectObjects([wallGroup], true);
+  raycaster.far = Infinity;
+  for (const h of hits) if (h.object.userData.door) return h.object.userData.door;
+  // também acha a porta quando o usuário está no vão (folha ao lado)
+  let best = null, bd = 1.6;
+  const wp = new THREE.Vector3();
+  for (const p of doorPivots) {
+    p.getWorldPosition(wp);
+    const d = Math.hypot(wp.x - camera.position.x, wp.z - camera.position.z);
+    if (d < bd) {
+      bd = d;
+      best = { wallId: p.parent.userData.id, oid: p.userData.opening.id };
+    }
+  }
+  return best;
+}
+
 function buildWalls() {
   contactDirty();
+  doorPivots.length = 0;
   wallGroup.clear();
   wallObjs.clear();
   for (const w of state.walls) {
@@ -526,6 +668,7 @@ function buildItems() {
   for (const it of state.items) addItemObj(it);
 }
 function addItemObj(it) {
+  fitItem(it, state.walls, state.settings.wallHeight);
   const g = buildItem(it);
   itemGroup.add(g);
   itemObjs.set(it.id, g);
@@ -790,7 +933,9 @@ function collide(p, r) {
       t = Math.max(0, Math.min(1, t));
       const len = Math.sqrt(len2);
       const along = t * len;
-      const inDoor = w.openings.some((o) => (o.type === 'door' || o.type === 'slide') && along > o.at - o.w / 2 + 0.05 && along < o.at + o.w / 2 - 0.05);
+      const inDoor = w.openings.some(
+        (o) => (o.type === 'slide' || (o.type === 'door' && o.open !== false)) && along > o.at - o.w / 2 + 0.05 && along < o.at + o.w / 2 - 0.05
+      );
       if (inDoor) continue;
       const cx = ax + dx * t, cz = az + dz * t;
       let ox = p.x - cx, oz = p.z - cz;
@@ -1028,6 +1173,7 @@ canvas.addEventListener('pointermove', (e) => {
     }
     it.x = +x.toFixed(3);
     it.z = +z.toFixed(3);
+    fitItem(it, state.walls, state.settings.wallHeight); // não entra na parede
     const g = itemObjs.get(it.id);
     g.position.x = it.x;
     g.position.z = it.z;
@@ -1056,6 +1202,16 @@ canvas.addEventListener('pointerup', (e) => {
   pointers.delete(e.pointerId);
   if (view === 'walk') {
     walk.look = null;
+    // toque rápido numa porta perto: abre/fecha
+    if (down && down.id === e.pointerId && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8 && performance.now() - down.t < 400) {
+      setNDC(e);
+      raycaster.far = 3;
+      const hits = raycaster.intersectObjects([wallGroup], true);
+      raycaster.far = Infinity;
+      const h = hits.find((x) => x.object.visible);
+      if (h && h.object.userData.door) toggleDoor(h.object.userData.door);
+    }
+    down = null;
     return;
   }
   if (drag.active) {
@@ -1086,6 +1242,7 @@ function onTap(e) {
   // selecionar
   const hit = pick(e, [itemGroup, wallGroup, floorGroup]);
   if (!hit) return clearSelection();
+  if (hit.object.userData.door) return toggleDoor(hit.object.userData.door); // toque na porta abre/fecha
   const u = hit.owner.userData;
   if (u.kind === 'item') select('item', u.id);
   else if (u.kind === 'wall') {
@@ -1892,6 +2049,10 @@ addEventListener('keyup', (e) => walk.keys.delete(e.code));
 addEventListener('keydown', (e) => {
   if (view === 'walk' && e.code === 'Escape') setView('3d');
   if (view === 'walk' && e.code === 'KeyP') toggleRealistic();
+  if (view === 'walk' && e.code === 'KeyE') {
+    const d = doorAhead();
+    if (d) toggleDoor(d);
+  }
   if (view === 'walk' && e.code === 'Digit1') setView('3d');
   if (view === 'walk' && e.code === 'Digit2') setView('plan');
 });
@@ -2034,6 +2195,7 @@ function loop() {
   const dt = Math.min(timer.getDelta(), 0.05);
   if (view === 'walk') walkStep(dt);
   else if (view === '3d') controls3d.update();
+  if (animateDoors(dt)) rtDirty();
   else controlsPlan.update();
   updateContact();
   if (rt.on && rt.pt && !rt.dirty) contact.group.visible = camera !== persp;

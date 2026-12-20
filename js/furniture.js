@@ -16,7 +16,7 @@ export function mat(color, kind = 'plain') {
     case 'fabric': {
       const t = fabricTexture();
       m = new THREE.MeshPhysicalMaterial({
-        color: c, roughness: 0.92, map: t, bumpMap: t, bumpScale: 1.2,
+        color: c, roughness: 0.92, map: t,
         sheen: 0.6, sheenRoughness: 0.7, sheenColor: c.clone().lerp(new THREE.Color('#ffffff'), 0.5),
       });
       break;
@@ -27,7 +27,7 @@ export function mat(color, kind = 'plain') {
     case 'wood': {
       const t = woodTexture();
       m = new THREE.MeshPhysicalMaterial({
-        color: c, roughness: 0.55, map: t, bumpMap: t, bumpScale: 0.4, clearcoat: 0.3, clearcoatRoughness: 0.45,
+        color: c, roughness: 0.55, map: t, clearcoat: 0.3, clearcoatRoughness: 0.45,
       });
       break;
     }
@@ -74,6 +74,16 @@ export function mat(color, kind = 'plain') {
   return m;
 }
 
+// ---------- NÍVEL DE DETALHE ----------
+// multiplica o número de segmentos das formas curvas (definido pela qualidade)
+let DET = 1;
+export function setDetail(d) {
+  if (d === DET) return false;
+  DET = d;
+  return true;
+}
+const sg = (n, min = 3) => Math.max(min, Math.round(n * DET));
+
 // ---------- FORMAS BÁSICAS ----------
 function add(g, mesh, shadow = true) {
   mesh.castShadow = shadow;
@@ -81,9 +91,9 @@ function add(g, mesh, shadow = true) {
   g.add(mesh);
   return mesh;
 }
-function rbox(w, h, d, r, seg = 3) {
+function rbox(w, h, d, r, seg = 4) {
   r = Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
-  return r > 0.001 ? new RoundedBoxGeometry(w, h, d, seg, r) : new THREE.BoxGeometry(w, h, d);
+  return r > 0.001 ? new RoundedBoxGeometry(w, h, d, sg(seg, 2), r) : new THREE.BoxGeometry(w, h, d);
 }
 // caixa com base em y
 function box(g, w, h, d, x, y, z, material, r = 0) {
@@ -91,19 +101,26 @@ function box(g, w, h, d, x, y, z, material, r = 0) {
   mesh.position.set(x, y + h / 2, z);
   return add(g, mesh);
 }
-function cyl(g, rt, rb, h, x, y, z, material, seg = 24) {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), material);
+function cyl(g, rt, rb, h, x, y, z, material, seg = 32) {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, sg(seg, 6)), material);
   mesh.position.set(x, y + h / 2, z);
   return add(g, mesh);
 }
-function sphere(g, r, x, y, z, material, ws = 20, hs = 14) {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, ws, hs), material);
+function sphere(g, r, x, y, z, material, ws = 28, hs = 18) {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, sg(ws * 1.3, 8), sg(hs * 1.3, 6)), material);
   mesh.position.set(x, y, z);
   return add(g, mesh);
 }
+// perfil suavizado: pontos extras entre os pontos dados (curva Catmull-Rom)
+function smoothProfile(pts) {
+  const v = pts.map(([r, h]) => new THREE.Vector2(Math.max(r, 0.0001), h));
+  if (v.length < 4 || DET < 1.2) return v;
+  const curve = new THREE.SplineCurve(v);
+  return curve.getPoints(Math.round(v.length * 3 * DET)).map((p) => new THREE.Vector2(Math.max(p.x, 0.0001), p.y));
+}
 // perfil de revolução: pts = [[raio, altura], ...]
-function lathe(g, pts, x, y, z, material, seg = 32) {
-  const geo = new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(Math.max(r, 0.0001), h)), seg);
+function lathe(g, pts, x, y, z, material, seg = 48) {
+  const geo = new THREE.LatheGeometry(smoothProfile(pts), sg(seg * 1.25, 8));
   const mesh = new THREE.Mesh(geo, material);
   mesh.position.set(x, y, z);
   return add(g, mesh);
@@ -111,21 +128,23 @@ function lathe(g, pts, x, y, z, material, seg = 32) {
 // tubo por pontos [[x,y,z], ...]
 function tube(g, pts, r, material, seg = 32, rs = 10) {
   const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
-  return add(g, new THREE.Mesh(new THREE.TubeGeometry(curve, seg, r, rs, false), material));
+  // peças muito finas não projetam sombra (viram pontos no shadow map)
+  return add(g, new THREE.Mesh(new THREE.TubeGeometry(curve, sg(seg * 1.5, 6), r, sg(rs * 1.4, 5), false), material), r >= 0.012);
 }
 // barra reta entre dois pontos
 const _up = new THREE.Vector3(0, 1, 0);
-function rod(g, a, b, r, material, seg = 10) {
+function rod(g, a, b, r, material, seg = 12) {
+  seg = sg(seg, 5);
   const A = new THREE.Vector3(...a), Bv = new THREE.Vector3(...b);
   const len = A.distanceTo(Bv);
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), material);
   mesh.position.copy(A).add(Bv).multiplyScalar(0.5);
   mesh.quaternion.setFromUnitVectors(_up, Bv.clone().sub(A).normalize());
-  return add(g, mesh);
+  return add(g, mesh, r >= 0.012);
 }
 // almofada: caixa arredondada com o meio estufado e bordas mais finas
 function puffy(w, h, d, r = h * 0.45, k = 0.35) {
-  const geo = rbox(w, h, d, r, 4);
+  const geo = rbox(w, h, d, r, 6);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i) / (w / 2), z = p.getZ(i) / (d / 2);
@@ -205,7 +224,7 @@ function leafGeo(len, wid) {
   s.moveTo(0, 0);
   s.quadraticCurveTo(wid, len * 0.4, 0, len);
   s.quadraticCurveTo(-wid, len * 0.4, 0, 0);
-  const geo = new THREE.ShapeGeometry(s, 6);
+  const geo = new THREE.ShapeGeometry(s, sg(10, 4));
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const t = p.getY(i) / len;
@@ -547,7 +566,7 @@ B.banqueta = (g, { w, h, c1, c2 }) => {
   }
   const fr = h * 0.33;
   const rr = r * (0.55 + 0.3 * (1 - fr / (h - 0.06)));
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.008, 6, 32), mat('#2b2b2b', 'metal'));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.008, sg(6), sg(32)), mat('#2b2b2b', 'metal'));
   ring.rotation.x = Math.PI / 2;
   ring.position.y = fr;
   add(g, ring);
@@ -700,14 +719,14 @@ B.maquina_lavar = (g, { w, d, h, c1 }) => {
   box(g, 0.12, 0.04, 0.004, -w * 0.15, h - 0.1, d / 2 + 0.006, mat('#0b0b0b', 'screen'), 0.003);
   box(g, 0.08, 0.06, 0.006, -w / 2 + 0.07, h - 0.12, d / 2 + 0.004, mat('#bfc3c7', 'gloss'), 0.004); // gaveta sabão
   // porta redonda
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 16, 48), mat('#c9ccd0', 'chrome'));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, sg(16), sg(48)), mat('#c9ccd0', 'chrome'));
   ring.position.set(0, h * 0.42, d / 2 + 0.02);
   add(g, ring);
-  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.2, 32, 12, 0, Math.PI * 2, 0, 0.6), mat('#2a3540', 'glass'));
+  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.2, sg(32), sg(12), 0, Math.PI * 2, 0, 0.6), mat('#2a3540', 'glass'));
   glass.rotation.x = Math.PI / 2;
   glass.position.set(0, h * 0.42, d / 2 - 0.15);
   g.add(glass);
-  const drum = new THREE.Mesh(new THREE.CircleGeometry(0.17, 32), mat('#8d949b', 'metal'));
+  const drum = new THREE.Mesh(new THREE.CircleGeometry(0.17, sg(32)), mat('#8d949b', 'metal'));
   drum.position.set(0, h * 0.42, d / 2 - 0.02);
   g.add(drum);
 };
@@ -732,7 +751,7 @@ B.vaso = (g, { w, d, h, c1 }) => {
   const bowl = lathe(g, [[0, 0], [w * 0.3, 0], [w * 0.32, 0.02], [w * 0.36, 0.2], [w * 0.5, 0.38], [w * 0.5, 0.4], [0, 0.4]], 0, 0, 0.04, m, 40);
   bowl.scale.z = (d * 0.72) / w;
   // assento e tampa
-  const seat = new THREE.Mesh(new THREE.TorusGeometry(w * 0.36, 0.025, 10, 40), m);
+  const seat = new THREE.Mesh(new THREE.TorusGeometry(w * 0.36, 0.025, sg(10), sg(40)), m);
   seat.rotation.x = Math.PI / 2;
   seat.scale.y = (d * 0.72) / w;
   seat.position.set(0, 0.415, 0.04);
@@ -809,7 +828,7 @@ B.banheira = (g, { w, d, h, c1 }) => {
 };
 
 B.tapete = (g, { w, d, c1, c2 }) => {
-  const m = new THREE.MeshStandardMaterial({ color: c1, roughness: 1, map: rugTexture('geo'), bumpMap: fabricTexture(), bumpScale: 2 });
+  const m = new THREE.MeshStandardMaterial({ color: c1, roughness: 1, map: rugTexture('geo') });
   const t = new THREE.Mesh(new THREE.BoxGeometry(w, 0.012, d), [mat(c2, 'fabric'), mat(c2, 'fabric'), m, mat(c2, 'fabric'), mat(c2, 'fabric'), mat(c2, 'fabric')]);
   t.position.y = 0.006;
   t.receiveShadow = true;
@@ -928,11 +947,11 @@ B.bicicleta = (g, { c1 }) => {
   const R = 0.33;
   const wheels = [-0.52, 0.52];
   for (const z of wheels) {
-    const t = new THREE.Mesh(new THREE.TorusGeometry(R, 0.022, 10, 40), tire);
+    const t = new THREE.Mesh(new THREE.TorusGeometry(R, 0.022, sg(10), sg(40)), tire);
     t.rotation.y = Math.PI / 2;
     t.position.set(0, R + 0.02, z);
     add(g, t);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(R - 0.025, 0.008, 6, 40), sp);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(R - 0.025, 0.008, sg(6), sg(40)), sp);
     rim.rotation.y = Math.PI / 2;
     rim.position.set(0, R + 0.02, z);
     add(g, rim);

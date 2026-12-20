@@ -33,6 +33,9 @@ function wall(a, b, opts = {}) {
       w: L(o.w),
       sill: o.sill ?? (o.type === 'window' ? 1.0 : 0),
       oh: o.oh ?? (o.type === 'window' ? 1.2 : 2.1),
+      ...(o.entry ? { entry: true } : {}),
+      ...(o.flip ? { flip: true } : {}),
+      ...(o.open === false ? { open: false } : {}),
     })),
   };
 }
@@ -40,6 +43,8 @@ function wall(a, b, opts = {}) {
 const win = (at, w, sill = 1.0, oh = 1.2) => ({ type: 'window', at, w, sill, oh });
 const door = (at, w) => ({ type: 'door', at, w });
 const slide = (at, w) => ({ type: 'slide', at, w, sill: 0, oh: 2.15 });
+// porta de entrada do apartamento (abre para dentro, começa fechada)
+const entry = (at, w) => ({ type: 'door', at, w, entry: true, flip: true, open: false });
 
 export function defaultWalls() {
   uid = 1;
@@ -49,7 +54,7 @@ export function defaultWalls() {
     wall([115, 88], [115, 605], { ext: true }),
     wall([115, 605], [372, 605], { ext: true, openings: [win(62, 55, 1.6, 0.5), win(192, 55, 1.6, 0.5)] }),
     wall([300, 605], [300, 745], { ext: true }),
-    wall([300, 745], [1045, 745], { ext: true, openings: [win(225, 115), win(690, 110)] }),
+    wall([300, 745], [1045, 745], { ext: true, openings: [win(225, 115), entry(694, 80)] }), // porta de entrada
     wall([1045, 745], [1045, 600], { ext: true }),
     wall([1045, 600], [1155, 600], { ext: true }),
     wall([1155, 600], [1155, 17], { ext: true, openings: [win(470, 60, 1.2, 0.8)] }),

@@ -43,13 +43,16 @@ O container usa nginx com gzip e cache longo para `vendor/` (bibliotecas).
 - **Luz:** dia e noite, sombras e o modo **Realista**:
   path tracing na placa de vídeo do aparelho (luz indireta, reflexos, sombras suaves).
   A imagem melhora enquanto a câmera fica parada.
+- **Portas:** toque ou clique na porta para abrir e fechar (no modo Andar também com a tecla E).
+  Porta fechada bloqueia a passagem. Tem porta de entrada na sala.
+- **Móveis não entram na parede:** ao arrastar, girar ou mudar o tamanho, o móvel é empurrado para fora.
 - **Trena** para medir, nomes e áreas dos cômodos, desfazer/refazer.
 - Salva sozinho no aparelho. Dá para baixar e abrir o projeto (.json) e tirar foto da tela.
 
 ## Atalhos (computador)
 
 1/2/3 visões · V mover · A móveis · W parede · M trena · C altura das paredes · P realista ·
-N noite · L nomes · R girar · Delete excluir · Ctrl+D duplicar · Ctrl+Z / Ctrl+Y desfazer / refazer · Esc cancelar.
+N noite · L nomes · E abrir/fechar porta (Andar) · R girar · Delete excluir · Ctrl+D duplicar · Ctrl+Z / Ctrl+Y desfazer / refazer · Esc cancelar.
 
 ## Observação
 
