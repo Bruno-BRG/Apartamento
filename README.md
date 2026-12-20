@@ -1,0 +1,47 @@
+# Meu Apê 3D – apartamento de 3 quartos
+
+Modelo 3D interativo de um apartamento de 3 quartos (~63 m²), feito com three.js.
+A planta foi tirada do folheto do empreendimento (tipo I). As medidas são aproximadas.
+
+Funciona no computador, tablet e celular. Não precisa de instalação nem de servidor próprio:
+são só arquivos estáticos.
+
+## Como abrir
+
+```bash
+python3 -m http.server 8000
+# abra http://localhost:8000
+```
+
+Também funciona no GitHub Pages ou em qualquer hospedagem de arquivos estáticos.
+
+## O que dá para fazer
+
+- **3 visões:** 3D (girar e dar zoom), Planta (vista de cima) e Andar (primeira pessoa, com joystick no celular).
+- **Móveis:** mais de 40 tipos (quarto, sala, jantar, cozinha, serviço, banheiro, decoração).
+  Mover, girar, duplicar, excluir, mudar largura, profundidade, altura, altura do chão e 2 cores.
+- **Paredes:** derrubar, levantar de novo, desenhar parede nova, meia parede, espessura,
+  cor, textura (pintura, grafiato, azulejo, metrô, tijolinho, ripado, cimento, pedra, mármore),
+  e colocar portas, janelas e portas de vidro.
+- **Pisos:** laminado, taco, porcelanato, cerâmica, cimento queimado, mármore, carpete, liso; com cor.
+- **Luz:** dia e noite, sombras, sombra de contato (GTAO) e o modo **Realista**:
+  path tracing na placa de vídeo do aparelho (luz indireta, reflexos, sombras suaves).
+  A imagem melhora enquanto a câmera fica parada.
+- **Trena** para medir, nomes e áreas dos cômodos, desfazer/refazer.
+- Salva sozinho no aparelho. Dá para baixar e abrir o projeto (.json) e tirar foto da tela.
+
+## Atalhos (computador)
+
+1/2/3 visões · V mover · A móveis · W parede · M trena · C altura das paredes · P realista ·
+N noite · L nomes · R girar · Delete excluir · Ctrl+D duplicar · Ctrl+Z / Ctrl+Y desfazer / refazer · Esc cancelar.
+
+## Observação
+
+No prédio real as paredes são de concreto e o memorial não permite reforma nem mexer nos shafts.
+Derrubar paredes aqui é só simulação.
+
+## Bibliotecas
+
+- [three.js](https://threejs.org) r187 (MIT) – em `vendor/three`
+- [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer) 0.0.23 e
+  [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT) – em `vendor/pathtracer.js`

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2d2a26" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Meu Apê 3D – 3 quartos</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="c"></canvas>
+    <div id="labels"></div>
+
+    <header class="topbar">
+      <div class="brand"><span class="logo">⌂</span><span class="brand-text">Meu Apê 3D</span></div>
+      <div class="seg" id="views" role="tablist" aria-label="Modo de visão">
+        <button data-view="3d" class="on" title="Visão 3D (1)">3D</button>
+        <button data-view="plan" title="Planta vista de cima (2)">Planta</button>
+        <button data-view="walk" title="Andar dentro do apê (3)">Andar</button>
+      </div>
+      <div class="actions">
+        <button id="undo" class="icon" title="Desfazer (Ctrl+Z)" aria-label="Desfazer">↶</button>
+        <button id="redo" class="icon" title="Refazer (Ctrl+Y)" aria-label="Refazer">↷</button>
+        <button id="settings" class="icon" title="Ajustes, salvar e exportar" aria-label="Ajustes">⚙</button>
+      </div>
+    </header>
+
+    <nav class="toolbar" id="tools" aria-label="Ferramentas">
+      <button data-tool="select" class="on" title="Selecionar e mover (V)"><i>👆</i><span>Mover</span></button>
+      <button data-tool="add" title="Adicionar móveis (A)"><i>＋</i><span>Móveis</span></button>
+      <button data-tool="wall" title="Desenhar parede (W)"><i>✏️</i><span>Parede</span></button>
+      <button data-tool="measure" title="Medir distância (M)"><i>📏</i><span>Trena</span></button>
+      <button id="cut" title="Altura das paredes (C)"><i>🧱</i><span>Inteira</span></button>
+      <button id="rtBtn" title="Luz realista com path tracing (P)"><i>✨</i><span>Realista</span></button>
+      <button id="night" title="Dia / noite (N)"><i>☀️</i><span>Dia</span></button>
+      <button id="labelsBtn" class="on" title="Nomes dos cômodos (L)"><i>🏷️</i><span>Nomes</span></button>
+    </nav>
+
+    <aside class="panel" id="panel" aria-live="polite">
+      <div class="panel-head">
+        <div class="grab"></div>
+        <h2 id="ptitle">Título</h2>
+        <button class="icon close" id="pclose" aria-label="Fechar">✕</button>
+      </div>
+      <div class="panel-body" id="pbody"></div>
+    </aside>
+
+    <div class="hint" id="hint"></div>
+    <div class="rt-info" id="rtInfo"></div>
+    <div class="joystick" id="joy"><div class="knob"></div></div>
+    <div class="walk-help" id="walkHelp">Arraste a tela para olhar · Joystick ou WASD para andar</div>
+    <div class="toast" id="toast"></div>
+    <input type="file" id="file" accept=".json,application/json" hidden />
+  </div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
