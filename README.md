@@ -58,6 +58,7 @@ O container usa nginx com gzip e cache longo para `vendor/` (bibliotecas).
   ↔ troca o lado para onde a porta abre, ⇆ troca o lado da dobradiça.
 - **Quarto ou escritório:** toque no Quarto 01 ou no Quarto 02 e use "Transformar em escritório"
   (mesa, cadeira de escritório, estante, sofá-cama). "Voltar a ser quarto" devolve cama e guarda-roupa.
+- **Grade de ventilação:** abertura com lâminas (tipo veneziana). Tem duas na laje técnica, uma na fachada e outra na lateral.
 - **Móveis não entram na parede:** ao arrastar, girar ou mudar o tamanho, o móvel é empurrado para fora.
 - **Trena** para medir, nomes e áreas dos cômodos, desfazer/refazer.
 - Salva sozinho no aparelho. Dá para baixar e abrir o projeto (.json) e tirar foto da tela.

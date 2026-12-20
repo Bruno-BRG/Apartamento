@@ -31,8 +31,8 @@ function wall(a, b, opts = {}) {
       type: o.type,
       at: L(o.at),
       w: L(o.w),
-      sill: o.sill ?? (o.type === 'window' ? 1.0 : 0),
-      oh: o.oh ?? (o.type === 'window' ? 1.2 : 2.1),
+      sill: o.sill ?? (o.type === 'window' ? 1.0 : o.type === 'vent' ? 0.3 : 0),
+      oh: o.oh ?? (o.type === 'window' ? 1.2 : o.type === 'vent' ? 0.9 : 2.1),
       ...(o.entry ? { entry: true } : {}),
       ...(o.flip ? { flip: true } : {}),
       ...(o.hinge ? { hinge: o.hinge } : {}),
@@ -44,6 +44,8 @@ function wall(a, b, opts = {}) {
 const win = (at, w, sill = 1.0, oh = 1.2) => ({ type: 'window', at, w, sill, oh });
 // flip: abre para o lado -z local da parede. hinge 'b': dobradiça no fim da abertura.
 const door = (at, w, flip = false, hinge = 'a') => ({ type: 'door', at, w, flip, hinge });
+// grade de ventilação (veneziana) para a laje técnica e o ar-condicionado
+const vent = (at, w) => ({ type: 'vent', at, w, sill: 0.3, oh: 0.9 });
 const slide = (at, w) => ({ type: 'slide', at, w, sill: 0, oh: 2.15 });
 // porta de entrada do apartamento (abre para dentro, começa fechada)
 const entry = (at, w) => ({ type: 'door', at, w, entry: true, flip: true, hinge: 'b', open: false });
@@ -55,8 +57,8 @@ export function defaultWalls() {
     wall([112, 88], [762, 88], { ext: true, openings: [win(188, 100), win(480, 100)] }),
     wall([115, 88], [115, 605], { ext: true }),
     wall([115, 605], [372, 605], { ext: true, openings: [win(62, 55, 1.6, 0.5), win(192, 55, 1.6, 0.5)] }),
-    wall([300, 605], [300, 745], { ext: true }),
-    wall([300, 745], [1045, 745], { ext: true, openings: [win(225, 115), entry(694, 80)] }), // porta de entrada
+    wall([300, 605], [300, 745], { ext: true, openings: [vent(70, 60)] }), // laje técnica: grade lateral
+    wall([300, 745], [1045, 745], { ext: true, openings: [vent(36, 60), win(225, 115), entry(694, 80)] }), // porta de entrada; grade da laje técnica
     wall([1045, 745], [1045, 600], { ext: true }),
     wall([1045, 600], [1155, 600], { ext: true }),
     wall([1155, 600], [1155, 17], { ext: true, openings: [win(470, 60, 1.2, 0.8)] }),

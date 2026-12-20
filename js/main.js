@@ -33,7 +33,7 @@ function mkItem(it, id) {
 function freshState() {
   const items = defaultItems().map((it, i) => mkItem(it, 'i' + i));
   return {
-    version: 3,
+    version: 4,
     walls: defaultWalls(),
     rooms: defaultRooms(),
     items,
@@ -105,10 +105,23 @@ function migrateV3(st) {
   }
   st.version = 3;
 }
+// v4: grades de ventilação na laje técnica
+function migrateV4(st) {
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.05;
+  for (const ref of defaultWalls()) {
+    const ventRef = ref.openings.filter((o) => o.type === 'vent');
+    if (!ventRef.length) continue;
+    const w = st.walls.find((x) => near(x.a, ref.a) && near(x.b, ref.b));
+    if (!w || w.openings.some((o) => o.type === 'vent')) continue;
+    for (const v of ventRef) w.openings.push({ ...v, id: newId('o') });
+  }
+  st.version = 4;
+}
 function migrate(st) {
   if (!st.version || st.version === 1) migrateV2(st);
   if (st.version === 2) migrateV3(st);
-  return st.version === 3;
+  if (st.version === 3) migrateV4(st);
+  return st.version === 4;
 }
 
 let state;
@@ -682,6 +695,8 @@ function buildFloors() {
 const wallObjs = new Map();
 const topMat = new THREE.MeshStandardMaterial({ color: '#3b3631', roughness: 0.9 });
 const frameMat = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.5, metalness: 0.4 });
+const ventMat = new THREE.MeshStandardMaterial({ color: '#1d1d1f', roughness: 0.8 });
+const ventSlatMat = new THREE.MeshStandardMaterial({ color: '#e9e6df', roughness: 0.6, metalness: 0.1 });
 const glassMat = new THREE.MeshPhysicalMaterial({ color: '#cfe6f0', roughness: 0.05, transparent: true, opacity: 0.28, depthWrite: false });
 const doorLeafMat = new THREE.MeshPhysicalMaterial({ color: '#f4f1ea', roughness: 0.4, clearcoat: 0.4, clearcoatRoughness: 0.35 });
 const doorLeafEntry = new THREE.MeshPhysicalMaterial({ color: '#8a5d3b', roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.4, map: woodTexture() });
@@ -791,7 +806,29 @@ function addOpeningDetail(g, o, x0, x1, top, t, DH) {
     m.castShadow = true;
     g.add(m);
   };
-  if (o.type === 'window' || o.type === 'slide') {
+  if (o.type === 'vent') {
+    // grade de ventilação: caixa escura com lâminas inclinadas
+    const y0 = o.sill, y1 = top;
+    const vis1 = Math.min(y1, DH);
+    if (vis1 > y0 + 0.02) {
+      const back = new THREE.Mesh(new THREE.BoxGeometry(w - 0.02, vis1 - y0 - 0.02, 0.01), ventMat);
+      back.position.set(cx, (y0 + vis1) / 2, -t * 0.2);
+      g.add(back);
+      const n = Math.max(3, Math.round((vis1 - y0) / 0.07));
+      for (let i = 0; i < n; i++) {
+        const y = y0 + ((i + 0.5) * (vis1 - y0)) / n;
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, 0.012, t * 0.5), ventSlatMat);
+        slat.position.set(cx, y, 0);
+        slat.rotation.x = -0.45;
+        g.add(slat);
+      }
+    }
+    const ft = 0.03;
+    fr(w, ft, t * 0.7, cx, y0 + ft / 2);
+    fr(w, ft, t * 0.7, cx, y1 - ft / 2);
+    fr(ft, y1 - y0, t * 0.7, x0 + ft / 2, (y0 + y1) / 2);
+    fr(ft, y1 - y0, t * 0.7, x1 - ft / 2, (y0 + y1) / 2);
+  } else if (o.type === 'window' || o.type === 'slide') {
     const y0 = o.sill, y1 = top;
     const vis1 = Math.min(y1, DH);
     if (vis1 > y0 + 0.02) {
@@ -1946,11 +1983,12 @@ function wallPanel(w) {
         btns(
           btn('+ Porta', () => addOpening(w, 'door', at), 'grow'),
           btn('+ Janela', () => addOpening(w, 'window', at), 'grow'),
-          btn('+ Porta de vidro', () => addOpening(w, 'slide', at), 'grow')
+          btn('+ Porta de vidro', () => addOpening(w, 'slide', at), 'grow'),
+          btn('+ Grade de ventilação', () => addOpening(w, 'vent', at), 'grow')
         )
       );
       for (const o of w.openings) {
-        const name = { door: '🚪 Porta', window: '🪟 Janela', slide: '🔲 Porta de vidro' }[o.type];
+        const name = { door: '🚪 Porta', window: '🪟 Janela', slide: '🔲 Porta de vidro', vent: '▤ Grade de ventilação' }[o.type];
         b.append(
           el('div', { className: 'list-item' }, [
             el('span', { textContent: `${name} · ${fmt(o.w)} m` }),
@@ -1966,7 +2004,7 @@ function wallPanel(w) {
           slider('Largura', o.w, 0.4, Math.min(3.5, len), 0.05, (v) => ((o.w = v), rebuild()), () => commit()),
           slider('Posição', o.at, o.w / 2, len - o.w / 2, 0.01, (v) => ((o.at = v), rebuild()), () => commit())
         );
-        if (o.type === 'window')
+        if (o.type === 'window' || o.type === 'vent')
           b.append(
             slider('Peitoril', o.sill, 0, 2, 0.05, (v) => ((o.sill = v), rebuild()), () => commit()),
             slider('Altura janela', o.oh, 0.3, 2.4, 0.05, (v) => ((o.oh = v), rebuild()), () => commit())
@@ -1987,20 +2025,20 @@ function texButtons(current, onPick) {
 }
 function addOpening(w, type, at) {
   const len = wallLen(w);
-  const width = type === 'door' ? 0.8 : type === 'window' ? 1.2 : 1.6;
+  const width = type === 'door' ? 0.8 : type === 'window' ? 1.2 : type === 'vent' ? 0.6 : 1.6;
   const ww = Math.min(width, len - 0.1);
   const o = {
     id: newId('o'),
     type,
     at: THREE.MathUtils.clamp(at, ww / 2 + 0.05, len - ww / 2 - 0.05),
     w: ww,
-    sill: type === 'window' ? 1.0 : 0,
-    oh: type === 'window' ? 1.2 : type === 'slide' ? 2.15 : 2.1,
+    sill: type === 'window' ? 1.0 : type === 'vent' ? 0.3 : 0,
+    oh: type === 'window' ? 1.2 : type === 'vent' ? 0.9 : type === 'slide' ? 2.15 : 2.1,
   };
   w.openings.push(o);
   buildWalls();
   updateSelVisual();
-  commit(type === 'window' ? 'Janela adicionada' : 'Porta adicionada');
+  commit({ window: 'Janela adicionada', vent: 'Grade adicionada' }[type] || 'Porta adicionada');
   wallPanel(w);
 }
 
